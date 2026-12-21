@@ -1,0 +1,14 @@
+{
+  "name": "dellivery-rescue",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "sandbox": "node --env-file-if-exists=.env sandbox.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "test": "node --test test.js",
+    "eval": "node --env-file-if-exists=.env evaluate.js"
+  }
+}

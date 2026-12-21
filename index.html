@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Dellivery · Rescue desk</title>
+    <link rel="stylesheet" href="/style.css?v=4" />
+  </head>
+  <body>
+    <header>
+      <strong
+        ><svg width="32" height="34" viewBox="0 0 32 34" aria-hidden="true">
+          <path fill="#d99c57" d="M1 8 16 0 31 8 16 16Z" />
+          <path
+            fill="currentColor"
+            d="M1 10 15 18V34L1 26ZM17 18 31 10V26L17 34Z"
+          />
+          <path fill="#123b37" d="M8 4 11 2.5 26 10.5V18L23 20V12Z" /></svg
+        >Dellivery</strong
+      ><span>Rescue desk</span>
+      <div class="grow"></div>
+      <small id="live">Connecting</small><button id="access">Ops login</button>
+    </header>
+    <main>
+      <section id="overview">
+        <div class="row">
+          <div>
+            <div id="scope">Loading inbox</div>
+            <h1>Delivery recovery</h1>
+          </div>
+          <div class="tools">
+            <button id="costButton">Costs</button>
+            <button id="brands" hidden>Brands</button>
+            <button class="primary" id="new" hidden>New case</button>
+          </div>
+        </div>
+        <div id="stats" class="loading" aria-label="Recovery metrics">
+          <i></i><i></i><i></i><i></i><i></i>
+        </div>
+      </section>
+      <div class="workspace">
+        <aside>
+          <div class="panel">
+            <div class="row">
+              <h2>Inbox</h2>
+              <small id="count"></small>
+            </div>
+            <input
+              id="search"
+              placeholder="Search AWB or brand"
+              aria-label="Search"
+            />
+            <div class="row">
+              <select id="filter" aria-label="Status">
+                <option value="">All statuses</option></select
+              ><select id="reason" aria-label="Reason">
+                <option value="">All reasons</option>
+              </select>
+            </div>
+          </div>
+          <div id="list" class="loading"><i></i><i></i><i></i><i></i></div>
+        </aside>
+        <article>
+          <div id="top"></div>
+          <div id="thread" class="loading" aria-live="polite">
+            <i></i><i></i>
+          </div>
+          <form id="send">
+            <select id="role" aria-label="Send as">
+              <option value="customer">Customer</option></select
+            ><input
+              id="text"
+              autocomplete="off"
+              placeholder="Type a message…"
+              required
+              maxlength="1500"
+            /><button class="primary">Send</button>
+          </form>
+        </article>
+        <aside id="details"></aside>
+      </div>
+      <p id="notice" role="alert"></p>
+      <footer>
+        <span>Dellivery / NDR pilot</span
+        ><button data-policy="terms">Terms of use</button
+        ><button data-policy="privacy">Privacy policy</button>
+      </footer>
+    </main>
+    <dialog>
+      <form id="create">
+        <h2>Simulate a failed delivery</h2>
+        <select id="kind" aria-label="Failure"></select
+        ><select id="language" aria-label="Language">
+          <option value="en">English</option>
+          <option value="hinglish">Hinglish</option>
+          <option value="hi">Hindi</option>
+          <option value="ta">Tamil</option>
+        </select>
+        <div class="row">
+          <button type="button" id="cancel">Cancel</button
+          ><button class="primary">Start chat</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="login" aria-labelledby="loginTitle">
+      <form id="loginForm">
+        <h2 id="loginTitle">Ops login</h2>
+        <label for="token">Operations access token</label>
+        <input
+          type="password"
+          id="token"
+          required
+          autofocus
+          autocomplete="off"
+          placeholder="Paste your token"
+        />
+        <small id="loginHint"></small>
+        <div role="alert" id="loginError"></div>
+        <div class="row">
+          <button type="button" id="dismiss">Cancel</button>
+          <button class="primary" id="signIn">Sign in</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="terms" aria-labelledby="termsTitle">
+      <form method="dialog">
+        <h2 id="termsTitle">Terms of use</h2>
+        <p>
+          This pilot is for testing delivery recovery with fictional customer
+          details. Use only sandbox shipments you are authorized to manage.
+        </p>
+        <p>
+          Demo actions are simulated. In the operations inbox, confirming a
+          change can update a sandbox shipment. No real package, payment or
+          refund is processed here.
+        </p>
+        <p>
+          Keep access tokens and customer links private. Report incorrect
+          bookings to the pilot operator before retrying.
+        </p>
+        <button>Close</button>
+      </form>
+    </dialog>
+    <dialog id="privacy" aria-labelledby="privacyTitle">
+      <form method="dialog">
+        <h2 id="privacyTitle">Privacy policy</h2>
+        <p>
+          Use fictional data only. Demo visitors share an inbox. Anyone with a
+          customer link can read and reply to that conversation.
+        </p>
+        <p>
+          The server stores encrypted messages, shipment details, actions and
+          sandbox credentials in SQLite. It keeps a contact digest for opt-outs.
+          Records remain until the pilot operator removes them. Ask the operator
+          to review or delete a record.
+        </p>
+        <p>
+          Language processing runs locally. In sandbox mode, the server sends
+          PIN checks and confirmed changes to the test transport system. An
+          optional voice service can receive the shipment ID and language after
+          no response.
+        </p>
+        <p>
+          Your ops token stays in this tab’s session storage until logout or the
+          end of the session. Send STOP to opt out of further messages.
+        </p>
+        <button>Close</button>
+      </form>
+    </dialog>
+    <dialog id="costDialog" aria-labelledby="costTitle">
+      <form method="dialog">
+        <h2 id="costTitle">Estimated recovery costs</h2>
+        <div id="costRows"></div>
+        <small
+          >All cases in this inbox, including unsuccessful attempts. Rates are
+          estimates. Unpriced items contribute ₹0. Hosting is a single
+          allocation for this inbox.</small
+        >
+        <small id="modelInfo"></small><button>Close</button>
+      </form>
+    </dialog>
+    <dialog id="settings" aria-labelledby="brandTitle">
+      <form id="brandForm">
+        <h2 id="brandTitle">Brand settings</h2>
+        <select id="brandName" aria-label="Brand"></select>
+        <select id="tone" aria-label="Greeting">
+          <option value="formal">Formal greeting</option>
+          <option value="friendly">Friendly greeting</option>
+        </select>
+        <fieldset id="languages"><legend>Languages</legend></fieldset>
+        <fieldset id="actions"><legend>Allowed changes</legend></fieldset>
+        <small
+          >Unsupported requests go to the desk. Opt-out stays available.</small
+        >
+        <div id="brandError" role="alert"></div>
+        <div class="row">
+          <button id="cancelBrand" type="button">Cancel</button
+          ><button class="primary">Save settings</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="/app.js?v=5"></script>
+  </body>
+</html>

@@ -1,0 +1,429 @@
+const $ = (id) => document.getElementById(id);
+const chat = location.hash.slice(1);
+for (const btn of document.querySelectorAll("[data-policy]"))
+  btn.onclick = () => $(btn.dataset.policy).showModal();
+const languages = {
+  en: "English",
+  hi: "Hindi",
+  ta: "Tamil",
+  hinglish: "Hinglish",
+};
+if (chat) document.body.className = "chat";
+const names = {
+  CUSTOMER_NOT_REACHABLE: "Unreachable",
+  ADDRESS_ISSUE: "Address issue",
+  COD_NOT_READY: "Cash unavailable",
+  CUSTOMER_REFUSED: "Refused",
+  FUTURE_DELIVERY_REQUESTED: "Later delivery",
+};
+for (const [k, v] of Object.entries(names))
+  for (const id of ["reason", "kind"]) $(id).add(new Option(v, k));
+for (const v of [
+  "waiting",
+  "active",
+  "resolved",
+  "human",
+  "review",
+  "blocked",
+  "closed",
+])
+  $("filter").add(new Option(v, v));
+const esc = (s) =>
+  String(s ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+const time = (t) =>
+  new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+let selected = chat,
+  data,
+  last = "",
+  busy = false;
+async function api(path, body, token = sessionStorage.ops || "") {
+  const r = await fetch("/api/" + path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + token,
+      "X-Chat": chat,
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await r.json();
+  if (!r.ok) throw Error(result.error || "Unable to open this case");
+  return result;
+}
+const badge = (c) =>
+  '<span class="badge ' + c.status + '">' + c.status + "</span>";
+function render() {
+  if (!data) return;
+  document
+    .querySelectorAll(".loading")
+    .forEach((el) => el.classList.remove("loading"));
+  const { list, scope, costs } = data;
+  const filtered = list.filter(
+    (c) =>
+      chat ||
+      ((!$("filter").value || $("filter").value === c.status) &&
+        (!$("reason").value || $("reason").value === c.reason) &&
+        (c.awb + " " + c.brand)
+          .toLowerCase()
+          .includes($("search").value.toLowerCase())),
+  );
+  const c = filtered.find((x) => x.id === selected) || filtered[0];
+  if (selected !== c?.id) $("text").value = "";
+  selected = c?.id;
+  if (!chat) {
+    $("scope").textContent =
+      scope === "ops" ? "TMS · OPERATIONS" : "SIMULATION · TEST DATA";
+    $("new").hidden = scope !== "demo";
+    $("brands").hidden = scope !== "ops";
+    $("access").textContent = sessionStorage.ops ? "Log out" : "Ops login";
+    const contacted = list.filter((x) =>
+      x.history.some((h) => h.role === "agent"),
+    ).length;
+    const resolved = list.filter((x) => x.status === "resolved"),
+      rescued = resolved.filter((x) => x.intent !== "rto").length;
+    const times = resolved
+        .map((x) => (x.end - x.start) / 60000)
+        .sort((a, b) => a - b),
+      m = times.length >> 1;
+    $("stats").innerHTML = Object.entries({
+      Contacted: contacted,
+      Resolved: resolved.length,
+      "Rescue rate": contacted
+        ? Math.round((100 * rescued) / contacted) + "%"
+        : "No data",
+      "Median resolution": times.length
+        ? ((times[m] + times[(times.length - 1) >> 1]) / 2).toFixed(1) + " min"
+        : "No data",
+      "Est. cost / rescue":
+        costs?.perRescue != null ? "₹" + costs.perRescue.toFixed(2) : "No data",
+    })
+      .map(
+        ([k, v]) =>
+          "<div>" +
+          k +
+          (v === "No data" ? "<b class='empty'>" : "<b>") +
+          v +
+          "</b></div>",
+      )
+      .join("");
+    $("count").textContent = filtered.length + " cases";
+    const inbox = filtered
+      .map(
+        (x) =>
+          '<button data-id="' +
+          x.id +
+          '" class="' +
+          (x === c ? "selected" : "") +
+          '"><div class="row"><h2>' +
+          esc(x.brand) +
+          "</h2>" +
+          badge(x) +
+          "</div>" +
+          names[x.reason] +
+          "<br><small>" +
+          esc(x.awb) +
+          " · " +
+          esc(languages[x.lang] || x.lang) +
+          "</small></button>",
+      )
+      .join("");
+    if (
+      $("list").dataset.version !==
+      JSON.stringify([selected, filtered.map((x) => [x.id, x.status, x.lang])])
+    ) {
+      $("list").innerHTML = inbox || "<p>Try another search or filter.</p>";
+      $("list").dataset.version = JSON.stringify([
+        selected,
+        filtered.map((x) => [x.id, x.status, x.lang]),
+      ]);
+    }
+  }
+  const key = JSON.stringify(c);
+  if (key === last) return;
+  last = key;
+  $("details").innerHTML = $("thread").innerHTML = "";
+  $("send").style.display =
+    c && ["waiting", "human", "active"].includes(c.status) ? "flex" : "none";
+  if (!c) {
+    $("top").textContent = "No matching conversations";
+    return;
+  }
+  $("top").innerHTML =
+    '<div class="row"><div><h2>' +
+    esc(c.brand) +
+    " · Dellivery</h2><small>" +
+    esc(c.awb || "Delivery support") +
+    "</small></div>" +
+    badge(c) +
+    "</div>";
+  $("thread").innerHTML = c.history
+    .filter((h) => h.role !== "event")
+    .map(
+      (h) =>
+        '<div class="bubble ' +
+        h.role +
+        '">' +
+        esc(h.text).replaceAll(" \u2014 ", "\n") +
+        "<small>" +
+        h.role +
+        " · " +
+        time(h.time) +
+        "</small></div>",
+    )
+    .join("");
+  $("thread").scrollTop = $("thread").scrollHeight;
+  if (chat) return;
+  const human = c.status === "human";
+  const prev = $("role").value;
+  $("role").innerHTML =
+    '<option value="customer">Customer</option>' +
+    (human ? '<option value="reply">Operator</option>' : "");
+  if (human && prev === "reply") $("role").value = prev;
+  $("details").innerHTML =
+    "<h2>Shipment</h2><dl><dt>Reason</dt><dd>" +
+    names[c.reason] +
+    "</dd><dt>Language</dt><dd>" +
+    esc(languages[c.lang] || c.lang) +
+    "</dd><dt>Handled by</dt><dd>" +
+    (human
+      ? "Operator"
+      : ["active", "waiting"].includes(c.status)
+        ? "Auto agent"
+        : "Inactive") +
+    "</dd></dl>" +
+    (scope === "ops"
+      ? "<small>Last TMS status: " +
+        esc(c.delivery || "Unchecked") +
+        '</small><button data-mode="sync">Check shipment status</button>'
+      : "") +
+    (c.retry
+      ? '<button data-mode="retry">Retry pending write</button>'
+      : human
+        ? '<button data-mode="resume">Resume agent</button>'
+        : ["active", "waiting"].includes(c.status)
+          ? '<button data-mode="take">Take over chat</button>'
+          : "") +
+    '<button id="link">Open customer chat</button><h2>Timeline</h2>' +
+    c.history
+      .map(
+        (h) =>
+          '<div class="event">' +
+          esc(
+            h.role === "event"
+              ? h.text
+                  .replace(
+                    "NDR received · " + c.reason,
+                    "Failed delivery reported",
+                  )
+                  .replace(/ · \d{4}-\d\d-\d\dT.*Z$/, "")
+              : h.role[0].toUpperCase() + h.role.slice(1) + " message",
+          ) +
+          "<small>" +
+          time(h.time) +
+          "</small></div>",
+      )
+      .join("");
+  $("link").onclick = () => window.open("/#" + c.id, "_blank", "noopener");
+}
+async function refresh() {
+  try {
+    data = await api(chat ? "customer" : "list");
+    render();
+    $("live").textContent = "Live";
+  } catch (e) {
+    $("live").textContent = "Offline";
+    $("notice").textContent = e.message;
+    if (sessionStorage.ops) $("access").textContent = "Log out";
+  }
+}
+async function send(mode) {
+  if (busy) return;
+  busy = true;
+  try {
+    await api("chat", { id: selected, mode, text: $("text").value });
+    $("text").value = "";
+    $("notice").textContent = "";
+    await refresh();
+    if (mode === "take") $("role").value = "reply";
+  } catch (e) {
+    $("notice").textContent = e.message;
+    alert(e.message);
+  } finally {
+    busy = false;
+  }
+}
+$("list").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (b) {
+    selected = b.dataset.id;
+    $("text").value = "";
+    render();
+  }
+};
+$("details").onclick = (e) => {
+  if (e.target.dataset.mode) send(e.target.dataset.mode);
+};
+$("send").onsubmit = (e) => {
+  e.preventDefault();
+  send($("role").value);
+};
+for (const id of ["search", "filter", "reason"]) $(id).oninput = render;
+const modal = document.querySelector("dialog");
+$("new").onclick = () => modal.showModal();
+$("cancel").onclick = () => modal.close();
+$("create").onsubmit = async (e) => {
+  e.preventDefault();
+  selected = (
+    await api("demo", { reason: $("kind").value, lang: $("language").value })
+  ).id;
+  for (const id of ["search", "filter", "reason"]) $(id).value = "";
+  modal.close();
+  await refresh();
+};
+$("access").onclick = () => {
+  if (sessionStorage.ops) {
+    delete sessionStorage.ops;
+    location.reload();
+    return;
+  }
+  $("loginHint").textContent =
+    location.port === "3921"
+      ? "Paste the contents of .private-ops from your project folder."
+      : location.port === "3920"
+        ? "For the local sandbox, open http://127.0.0.1:3921 and sign in there."
+        : "Use the token provided by your operations administrator.";
+  $("loginError").textContent = "";
+  $("login").showModal();
+};
+$("dismiss").onclick = () => $("login").close();
+$("login").onclose = () => $("loginForm").reset();
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const token = $("token").value.trim();
+  $("loginError").textContent = "";
+  $("signIn").disabled = true;
+  $("signIn").textContent = "Signing in…";
+  try {
+    const result = await api("list", undefined, token);
+    if (!$("login").open) return;
+    if (result.scope !== "ops") throw Error("Invalid ops token");
+    sessionStorage.ops = token;
+    $("login").close();
+    location.reload();
+  } catch (error) {
+    $("loginError").textContent =
+      error.message === "Invalid ops token"
+        ? "Token not accepted. Check the token and try again."
+        : "Could not connect to the server. Please try again.";
+    $("token").select();
+  } finally {
+    $("signIn").disabled = false;
+    $("signIn").textContent = "Sign in";
+  }
+};
+$("costButton").onclick = () => {
+  if (!data?.costs) return;
+  const { rows, total, rescued, perRescue } = data.costs;
+  const money = (n) => "₹" + n.toFixed(2);
+  $("costRows").innerHTML =
+    rows
+      .map(
+        (r) =>
+          '<div class="event"><div>' +
+          esc(r.label) +
+          "<br><small>" +
+          r.count +
+          " " +
+          r.unit +
+          " × " +
+          (r.configured || r.rate
+            ? money(r.rate) + (r.configured ? "" : " default")
+            : "unpriced") +
+          "</small></div>" +
+          money(r.amount) +
+          "</div>",
+      )
+      .join("") +
+    '<div class="event">Total <strong>' +
+    money(total) +
+    '</strong></div><div class="event">Per rescue (' +
+    rescued +
+    " recoveries)<strong>" +
+    (perRescue === null ? "No rescues" : money(perRescue)) +
+    "</strong></div>";
+  $("modelInfo").textContent =
+    (data.model
+      ? "Local language model configured: " + data.model
+      : "Local rules and text similarity only") +
+    (data.scope === "ops"
+      ? " · " +
+        data.list.filter((c) => c.delivery === "DELIVERED").length +
+        " delivered among " +
+        data.list.filter((c) => c.delivery).length +
+        " manually checked shipments."
+      : "");
+  $("costDialog").showModal();
+};
+const options = {
+  languages,
+  actions: {
+    reattempt: "Reschedule",
+    address_update: "Correct address",
+    prepaid: "Request payment link",
+    rto: "Return to sender",
+  },
+};
+for (const [id, values] of Object.entries(options))
+  for (const [key, label] of Object.entries(values))
+    $(id).insertAdjacentHTML(
+      "beforeend",
+      '<label><input type="checkbox" name="' +
+        id +
+        '" value="' +
+        key +
+        '"> ' +
+        label +
+        "</label>",
+    );
+function loadPolicy() {
+  const p = data.policies[$("brandName").value];
+  $("tone").value = p.tone;
+  for (const input of $("brandForm").querySelectorAll("input"))
+    input.checked = p[input.name].includes(input.value);
+  $("brandError").textContent = "";
+}
+$("brandName").onchange = loadPolicy;
+$("brands").onclick = () => {
+  $("brandName").replaceChildren(
+    ...Object.keys(data.policies)
+      .sort()
+      .map((b) => new Option(b, b)),
+  );
+  if (!$("brandName").value) return;
+  loadPolicy();
+  $("settings").showModal();
+};
+$("cancelBrand").onclick = () => $("settings").close();
+$("brandForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  try {
+    await api("policy", {
+      brand: $("brandName").value,
+      settings: {
+        tone: $("tone").value,
+        languages: f.getAll("languages"),
+        actions: f.getAll("actions"),
+      },
+    });
+    $("settings").close();
+    await refresh();
+  } catch (err) {
+    $("brandError").textContent = err.message;
+  }
+};
+await refresh();
+setInterval(refresh, 3000);

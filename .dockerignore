@@ -1,0 +1,7 @@
+*
+!*.js
+!*.json
+!index.html
+!style.css
+.private*
+.env*

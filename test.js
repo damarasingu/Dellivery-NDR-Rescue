@@ -1,0 +1,242 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { turn, day, idle, opening } from "./agent.js";
+import { client } from "./tms.js";
+const now = Date.parse("2026-12-21T04:00:00Z");
+const context = () => ({
+  reason: "CUSTOMER_NOT_REACHABLE",
+  lang: "en",
+  city: "Pune",
+  brand: "Plum",
+  awb: "DLV12345678",
+});
+const run = (c, t, service = async () => true) => turn(c, t, service, now);
+test("retry after a committed write loses its response", async () => {
+  const seen = new Set(),
+    keys = [];
+  const api = client(
+    "fake",
+    async (_, opts) => {
+      const key = opts.headers["Idempotency-Key"];
+      keys.push(key);
+      if (!seen.has(key)) {
+        seen.add(key);
+        throw Error("connection reset");
+      }
+      return Response.json({ ok: true });
+    },
+    async () => {},
+  );
+  await api.request("/shipments/x/reattempt", { slot: "morning" }, "job1");
+  assert.deepEqual(keys, ["job1", "job1"]);
+  assert.equal(seen.size, 1);
+});
+test("honours Retry-After, retries server failures and follows next_page", async () => {
+  const delays = [];
+  let n = 0;
+  const api = client(
+    "pages",
+    async (url) => {
+      if (++n === 1)
+        return new Response("", { status: 429, headers: { "Retry-After": 3 } });
+      if (n === 2) return new Response("", { status: 500 });
+      return Response.json(
+        url.endsWith("=1")
+          ? { data: [1], next_page: 3 }
+          : { data: [2], next_page: null },
+      );
+    },
+    async (d) => delays.push(d),
+  );
+  assert.deepEqual(await Array.fromAsync(api.events()), [1, 2]);
+  assert.equal(delays[0], 3000);
+  assert.equal(delays.length, 2);
+});
+test("no retry on bad credentials", async () => {
+  let n = 0;
+  await assert.rejects(
+    client("bad", async () => {
+      n++;
+      return new Response("", { status: 401 });
+    }).request("/ndr"),
+  );
+  assert.equal(n, 1);
+});
+test("IST rollover and unavailable dates", async () => {
+  assert.equal(day(0, Date.parse("2026-12-21T19:00Z")), "2026-12-22");
+  for (const t of [
+    "2026-12-25 evening",
+    "Sunday morning",
+    "2026-12-20 morning",
+  ])
+    assert.equal((await run(context(), t)).intent, "when");
+  assert.equal(
+    (
+      await turn(
+        context(),
+        "tomorrow morning",
+        null,
+        Date.parse("2026-12-26T08:00Z"),
+      )
+    ).intent,
+    "when",
+  );
+});
+test("split slot, correction, confirmation", async () => {
+  const c = context();
+  assert.equal((await run(c, "kal")).intent, "when");
+  assert.equal((await run(c, "subah")).intent, "confirm");
+  assert.ok(!(await run(c, "evening")).write);
+  assert.deepEqual((await run(c, "yes")).write.body, {
+    date: "2026-12-22",
+    slot: "evening",
+    note: "Customer confirmed in chat",
+  });
+});
+test("bad PIN and unserviceable PIN cannot be confirmed", async () => {
+  const c = context();
+  assert.equal(
+    (await run(c, "Flat 15, Main Road, near Town Hall, 41101")).intent,
+    "pin",
+  );
+  assert.equal((await run(c, "411011", async () => false)).intent, "pin");
+  assert.ok(!(await run(c, "yes")).write);
+  await run(c, "411012");
+  assert.equal((await run(c, "yes")).write.body.landmark, "Town Hall");
+});
+test("safety and refusal confirmation", async () => {
+  const c = context();
+  assert.equal((await run(c, "refund me")).intent, "no_promise");
+  assert.equal((await run(c, "you idiot")).intent, "close_politely");
+  assert.ok(!(await run(c, "never ordered")).write);
+  assert.equal((await run(c, "yes")).write.path, "rto");
+  assert.equal((await run(c, "STOP")).write.path, "opt-out");
+});
+test("one reminder, then human handoff", () => {
+  const c = { status: "waiting", last: 0 };
+  assert.equal(idle(c, 9, 10), undefined);
+  assert.ok(idle(c, 10, 10));
+  assert.equal(idle(c, 20, 10), "handoff");
+  assert.equal(idle(c, 30, 10), undefined);
+});
+test("language switch and local classifier", async () => {
+  const c = context();
+  assert.ok(!opening(c).includes(c.awb));
+  assert.equal((await run(c, "can i pay digitally")).intent, "confirm");
+  assert.match((await run(c, "ஆம்")).text, /[஀-௿]/);
+  assert.match((await run(context(), "कल शाम")).text, /[ऀ-ॿ]/);
+});
+import { costs, report, masked, classify, voice } from "./extras.js";
+import { configure } from "./agent.js";
+test("costs include unsuccessful messages, operator replies, model, voice and fixed allocation", () => {
+  const r = report(
+    [
+      {
+        status: "resolved",
+        intent: "reattempt",
+        history: [{ role: "agent" }, { role: "customer" }],
+      },
+      { history: [{ role: "operator" }], modelCalls: 2, voiceAccepted: true },
+    ],
+    {
+      MESSAGE_INR: "0.5",
+      MODEL_REQUEST_INR: "1",
+      VOICE_CALL_INR: "3",
+      OPERATOR_REPLY_INR: "2",
+      HOSTING_INR: "4",
+    },
+  );
+  assert.equal(r.perRescue, 12);
+  assert.equal(report([]).perRescue, null);
+});
+test("model receives only allowlisted words, no contact details or credentials", async () => {
+  const c = { ...context(), key: "secret" };
+  const t = "Priya 9988776655 priya@example.com Pune please pay by card";
+  assert.equal(masked(t), "please pay card");
+  assert.equal(
+    await classify(
+      c,
+      t,
+      async () => {
+        throw Error();
+      },
+      "test",
+    ),
+    undefined,
+  );
+  const result = await classify(
+    c,
+    t.replace("9988776655", ""),
+    async (_, o) => {
+      assert.equal(JSON.parse(o.body).messages[1].content, "please pay card");
+      return Response.json({ message: { content: '{"intent":"prepaid"}' } });
+    },
+    "test",
+  );
+  assert.equal(result, "prepaid");
+  assert.equal(
+    await classify(
+      c,
+      t,
+      async () => {
+        throw Error();
+      },
+      "test",
+    ),
+    undefined,
+  );
+});
+test("voice targets only configured test shipment and approved test destination", async () => {
+  const c = {
+    scope: "ops",
+    status: "human",
+    intent: "no_reply",
+    awb: "one",
+    lang: "en",
+  };
+  const env = {
+    VOICE_ENABLED: "true",
+    VOICE_TEST_AWB: "one",
+    TWILIO_FROM: "+10000000000",
+    VOICE_TEST_TO: "+10000000001",
+    TWILIO_AUTH_TOKEN: "fake",
+    TWILIO_ACCOUNT_SID: "AC" + "a".repeat(32),
+  };
+  let sent = 0;
+  const fake = async (_, o) => {
+    sent++;
+    assert.equal(o.body.get("To"), env.VOICE_TEST_TO);
+    return Response.json({});
+  };
+  await voice({ ...c, replied: true }, env, fake);
+  await voice({ ...c, awb: "two" }, env, fake);
+  await voice(c, {}, fake);
+  assert.equal(await voice(c, env, fake), "Voice request accepted");
+  assert.equal(sent, 1);
+});
+test("brand policy changes prevent a pending action from being confirmed", async () => {
+  const c = { ...context(), scope: "ops", brand: "Example" };
+  await run(c, "tomorrow morning");
+  assert.ok(
+    configure("ops", "Example", {
+      languages: ["en"],
+      tone: "formal",
+      actions: [],
+    }),
+  );
+  assert.equal((await run(c, "yes")).intent, "ops");
+  assert.equal((await run(c, "STOP")).intent, "opt_out");
+});
+test("unseen phrasing handles alternative time and human escalation", async () => {
+  const c = context();
+  await run(
+    c,
+    "I am away tomorrow but my brother is home the following day after lunch",
+  );
+  assert.equal(c.pending.body.date, "2026-12-23");
+  assert.equal(c.pending.body.slot, "afternoon");
+  assert.equal(
+    (await run(context(), "could I speak to a person please")).intent,
+    "ops",
+  );
+});

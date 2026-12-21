@@ -1,0 +1,167 @@
+const vocabulary = new Set(
+  "today tomorrow following next day after before later again deliver delivery morning afternoon evening lunch dinner breakfast tonight cannot not unavailable away available home instead come back please reschedule postpone change address payment online digitally pay link prepaid card cash speak call person support help operator human need could can someone try return refuse reject want order cancel keep only kal parso aaj subah shaam dopahar nahi chahiye bhejo ghar wapas सुबह शाम दोपहर कल परसों आज चाहिए नहीं நாளை இன்று காலை மாலை மதியம்".split(
+    " ",
+  ),
+);
+export function masked(text) {
+  // Only intent vocabulary survives. Never serialize the case, name or history.
+  return (
+    text
+      .toLowerCase()
+      .replace(/\S+@\S+|https?:\/\/\S+/g, " ")
+      .match(/[\p{L}\p{M}]+/gu) || []
+  )
+    .filter((word) => vocabulary.has(word))
+    .slice(0, 50)
+    .join(" ");
+}
+const labels = ["when", "where", "prepaid", "ops", "redirect"];
+export async function classify(
+  c,
+  text,
+  send = fetch,
+  model = process.env.OLLAMA_MODEL,
+) {
+  const words = masked(text);
+  if (
+    !model ||
+    !words ||
+    c.addr ||
+    c.reason === "ADDRESS_ISSUE" ||
+    /address|street|road|landmark|flat|\d/.test(text)
+  )
+    return;
+  try {
+    const r = await send("http://127.0.0.1:11434/api/chat", {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        options: { temperature: 0, num_predict: 32, num_ctx: 2048 },
+        format: {
+          type: "object",
+          properties: { intent: { type: "string", enum: labels } },
+          required: ["intent"],
+        },
+        messages: [
+          {
+            role: "system",
+            content:
+              "Classify delivery support keywords. when = change delivery time or try again. where = change address. prepaid = request digital payment. ops = request a human. redirect = unclear or other. Examples: speak person -> ops. someone call support -> ops. come back home again -> when. pay card -> prepaid. Prioritize requests to speak with a person as ops.",
+          },
+          { role: "user", content: words },
+        ],
+      }),
+    });
+    if (!r.ok) return;
+    const data = await r.json();
+    c.modelCalls = (c.modelCalls || 0) + 1;
+    const { intent } = JSON.parse(data.message.content);
+    if (labels.includes(intent)) return intent;
+  } catch {
+    /* Offline fallback */
+  }
+}
+export function costs(usage, rescued, env = process.env) {
+  const rows = [
+    ["Messaging", usage.messages, "messages", "MESSAGE_INR", 0.5],
+    ["Model inference", usage.models, "local requests", "MODEL_REQUEST_INR", 0],
+    [
+      "Operator time",
+      usage.replies,
+      "operator replies",
+      "OPERATOR_REPLY_INR",
+      0,
+    ],
+    ["Voice", usage.calls, "accepted requests", "VOICE_CALL_INR", 0],
+    ["Hosting", 1, "inbox allocation", "HOSTING_INR", 0],
+  ].map(([label, count, unit, key, fallback]) => {
+    const rate = Number(env[key] || fallback);
+    const valid = Number.isFinite(rate) && rate >= 0;
+    return {
+      label,
+      count,
+      unit,
+      rate: valid ? rate : fallback,
+      configured: valid && !!env[key]?.trim(),
+      amount: count * (valid ? rate : fallback),
+    };
+  });
+  const total = rows.reduce((s, x) => s + x.amount, 0);
+  return { rows, total, rescued, perRescue: rescued ? total / rescued : null };
+}
+export function report(cases, env = process.env) {
+  let rescued = 0;
+  const usage = { messages: 0, replies: 0, calls: 0, models: 0 };
+  for (const c of cases) {
+    if (
+      c.status === "resolved" &&
+      ["prepaid", "address_update", "reattempt"].includes(c.intent)
+    )
+      rescued++;
+    usage.models += c.modelCalls || 0;
+    usage.calls += Number(!!c.voiceAccepted);
+    for (const h of c.history) {
+      if (h.role === "operator") usage.replies++;
+      if (["agent", "operator"].includes(h.role)) usage.messages++;
+    }
+  }
+  return costs(usage, rescued, env);
+}
+export async function voice(c, env = process.env, send = fetch) {
+  if (
+    c.scope !== "ops" ||
+    c.intent !== "no_reply" ||
+    c.replied ||
+    c.status !== "human"
+  )
+    return;
+  const options = {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(8000),
+  };
+  let url;
+  if (env.VOICE_ENABLED === "true" && env.VOICE_TEST_AWB === c.awb) {
+    const {
+      TWILIO_ACCOUNT_SID: sid,
+      TWILIO_AUTH_TOKEN: token,
+      TWILIO_FROM: from,
+      VOICE_TEST_TO: to,
+    } = env;
+    if (
+      !/^AC[a-f0-9]{32}$/i.test(sid) ||
+      !token ||
+      ![from, to].every((n) => /^\+[1-9]\d{7,14}$/.test(n))
+    )
+      return "Voice configuration incomplete";
+    url = "https://api.twilio.com/2010-04-01/Accounts/" + sid + "/Calls.json";
+    options.headers = {
+      Authorization:
+        "Basic " + Buffer.from(sid + ":" + token).toString("base64"),
+    };
+    options.body = new URLSearchParams({
+      From: from,
+      To: to,
+      Twiml:
+        "<Response><Say>This is a Dellivery pilot test. Please open the delivery chat to select a new time. Thank you.</Say></Response>",
+    });
+  } else if (env.VOICE_WEBHOOK?.startsWith("https://") && env.VOICE_TOKEN) {
+    url = env.VOICE_WEBHOOK;
+    options.headers = {
+      Authorization: "Bearer " + env.VOICE_TOKEN,
+      "Content-Type": "application/json",
+    };
+    options.body = JSON.stringify({ awb: c.awb, language: c.lang });
+  } else return;
+  try {
+    const r = await send(url, options);
+    c.voiceAccepted = r.ok;
+    return r.ok ? "Voice request accepted" : "Voice request rejected";
+  } catch {
+    return "Voice request unconfirmed";
+  }
+}

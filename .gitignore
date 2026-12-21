@@ -1,0 +1,6 @@
+.env
+*.sqlite*
+pilot*
+tms.txt
+.private*
+node_modules/
