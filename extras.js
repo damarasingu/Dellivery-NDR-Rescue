@@ -111,8 +111,26 @@ export function report(cases, env = process.env) {
   }
   return costs(usage, rescued, env);
 }
+export const voiceDemo = {brand:"Wakefit",lang:"en",reason:"CUSTOMER_NOT_REACHABLE"};
+export function reminderXML(c) {
+  const brand = /^[\p{L}\p{M} &.-]{1,40}$/u.test(c.brand || "") ? c.brand.replaceAll("&","&amp;") : "";
+  const address = c.reason === "ADDRESS_ISSUE";
+  const text = {
+    en: ["", "Hello, this is a test reminder from Dellivery. We missed you when we tried to deliver your "+(brand?brand+" ":"")+"order. Please reply in your delivery chat "+(address?"to confirm your address and landmark.":"with a day and time that work for you.")+" Thank you."],
+    hi: [' voice="Google.hi-IN-Standard-A" language="hi-IN"', "नमस्ते। यह डेलिवरी का टेस्ट रिमाइंडर है। आपका "+brand+" ऑर्डर डिलीवर नहीं हो पाया। कृपया चैट में "+(address?"अपना पता और लैंडमार्क बताएं।":"डिलीवरी का दिन और समय बताएं।")+" धन्यवाद।"],
+    hinglish: [' voice="Google.hi-IN-Standard-A" language="hi-IN"', "नमस्ते। डेलिवरी से टेस्ट रिमाइंडर है। आपका "+brand+" ऑर्डर डिलीवर नहीं हुआ। प्लीज़ चैट में "+(address?"एड्रेस और लैंडमार्क कन्फर्म करें।":"दिन और टाइम बताएं।")+" थैंक यू।"],
+    ta: [' voice="Google.ta-IN-Wavenet-C" language="ta-IN"', "வணக்கம். இது டெல்லிவரியின் சோதனை நினைவூட்டல். உங்கள் "+brand+" ஆர்டரை வழங்க முடியவில்லை. தயவுசெய்து உரையாடலில் "+(address?"முகவரியையும் அருகிலுள்ள அடையாளத்தையும் தெரிவிக்கவும்.":"வசதியான நாளையும் நேரத்தையும் தெரிவிக்கவும்.")+" நன்றி."]
+  };
+  const [attributes,script]=Object.hasOwn(text,c.lang)?text[c.lang]:text.en;
+  return "<Response><Say"+attributes+">"+script+"</Say></Response>";
+}
+export function trialReminderUrl(c) {
+  return "https://twimlets.com/echo?Twiml="+encodeURIComponent(reminderXML(c));
+}
 export async function voice(c, env = process.env, send = fetch) {
   if (
+    c.voiceAttempted ||
+    c.voiceAccepted ||
     c.scope !== "ops" ||
     c.intent !== "no_reply" ||
     c.replied ||
@@ -143,11 +161,16 @@ export async function voice(c, env = process.env, send = fetch) {
       Authorization:
         "Basic " + Buffer.from(sid + ":" + token).toString("base64"),
     };
-    options.body = new URLSearchParams({
+    options.body = new URLSearchParams(env.TWILIO_TRIAL === "true" ? {
       From: from,
       To: to,
-      Twiml:
-        "<Response><Say>This is a Dellivery pilot test. Please open the delivery chat to select a new time. Thank you.</Say></Response>",
+      Url: trialReminderUrl(c),
+    } : {
+      From: from,
+      To: to,
+      Timeout: "20",
+      TimeLimit: "30",
+      Twiml: reminderXML(c),
     });
   } else if (env.VOICE_WEBHOOK?.startsWith("https://") && env.VOICE_TOKEN) {
     url = env.VOICE_WEBHOOK;
@@ -157,8 +180,12 @@ export async function voice(c, env = process.env, send = fetch) {
     };
     options.body = JSON.stringify({ awb: c.awb, language: c.lang });
   } else return;
+  c.voiceAttempted = true;
   try {
     const r = await send(url, options);
+    const payload = await r.json().catch(() => ({}));
+    if (/^CA[a-f0-9]{32}$/i.test(payload?.sid)) c.callSid = payload.sid;
+    if (!r.ok && Number.isInteger(payload?.code)) c.voiceError = payload.code;
     c.voiceAccepted = r.ok;
     return r.ok ? "Voice request accepted" : "Voice request rejected";
   } catch {

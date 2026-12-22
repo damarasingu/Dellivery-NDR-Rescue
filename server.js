@@ -10,7 +10,7 @@ import {
 import { turn, opening, idle, stop, prohibited } from "./agent.js";
 import { say } from "./copy.js";
 import { client, hash } from "./tms.js";
-import { report, voice } from "./extras.js";
+import { report, voice, voiceDemo } from "./extras.js";
 import { policy, configure } from "./agent.js";
 const env = process.env,
   db = new DatabaseSync(env.DB_PATH || "rescue.sqlite");
@@ -164,7 +164,7 @@ async function commit(c) {
   delete c.pending;
   save(c);
 }
-async function message(c, t, mode) {
+async function message(c, t, mode, replay = false) {
   const start = c.history.length;
   if (mode === "sync" && c.scope === "ops") {
     const shipment = await client(c.key).request(
@@ -188,9 +188,15 @@ async function message(c, t, mode) {
   ) {
     log(c, t, "operator");
   } else if (mode === "resume" && c.status === "human" && !blocked(c)) {
+    const last = c.history.findLast((h) => h.role !== "event");
     c.status = "active";
     delete c.pending;
     log(c, "Automation resumed");
+    if (last?.role === "customer") {
+      delete c.date;
+      delete c.slot;
+      return message(c, last.text, "customer", true);
+    }
     log(c, say(c, "redirect"), "agent");
   } else if (mode !== "customer") throw Error("invalid");
   else if (stop(t) && c.status !== "blocked" && c.job?.intent !== "opt_out") {
@@ -200,7 +206,7 @@ async function message(c, t, mode) {
     await commit(c);
   } else if (c.job) await commit(c);
   else if (!blocked(c) && ["waiting", "active", "human"].includes(c.status)) {
-    log(c, t, "customer");
+    if (!replay) log(c, t, "customer");
     c.replied = true;
     if (c.status !== "human") {
       c.status = "active";
@@ -233,7 +239,16 @@ async function message(c, t, mode) {
       .map(({ text }) => ({ text })),
   };
 }
-if (![...cases.values()].some((c) => c.scope === "demo")) {
+export const voiceCase =
+  env.LOCAL_VOICE_SESSION === "true" && env.DB_PATH === ":memory:" &&
+  env.HOST === "127.0.0.1" && env.VOICE_TEST_AWB === "LOCAL-TEST"
+    ? create({
+        awb: "LOCAL-TEST", ndr_id: randomUUID(), brand: voiceDemo.brand,
+        reason_code: voiceDemo.reason, address: {city:"Bengaluru"},
+        customer: {preferred_language:voiceDemo.lang}
+      }, "", "ops")
+    : null;
+if (!voiceCase && ![...cases.values()].some((c) => c.scope === "demo")) {
   for (const [i, r] of reasons.entries())
     demo(r, ["en", "hinglish", "hi", "ta", "en"][i]);
 }
@@ -247,7 +262,7 @@ async function poll() {
   setTimeout(poll, 300000);
 }
 if (env.TMS_API_KEY && env.OPS_TOKEN) poll();
-setInterval(() => {
+const reminderTimer = setInterval(() => {
   for (const c of cases.values()) {
     if (c.status !== "waiting" || blocked(c) || locks.has(c.id)) continue;
     const event = idle(
@@ -262,11 +277,12 @@ setInterval(() => {
       voice(c)
         .then((result) => {
           if (result) {
+              c.voiceFinished = result;
             log(c, result);
             save(c);
           }
         })
-        .catch(() => console.warn("Voice event unavailable"));
+          .catch(() => {c.voiceFinished = "Voice event unavailable";});
     }
   }
 }, 5000);
@@ -275,7 +291,7 @@ const files = {
   "/app.js": "app.js",
   "/style.css": "style.css",
 };
-http
+const listener = http
   .createServer(async (req, res) => {
     function json(data, status = 200) {
       res.writeHead(status, {
@@ -469,3 +485,9 @@ http
   .listen(Number(env.PORT || 3920), env.HOST || "127.0.0.1", () =>
     console.log("Dellivery server ready on port " + (env.PORT || 3920)),
   );
+export function closeVoiceSession() {
+  if (!voiceCase) return;
+  clearInterval(reminderTimer);
+  listener.close();
+  listener.closeAllConnections();
+}

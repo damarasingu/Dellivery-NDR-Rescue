@@ -43,6 +43,39 @@ export function opening(c) {
 }
 export const day = (offset = 0, now = Date.now()) =>
   new Date(now + 19800000 + offset * 86400000).toISOString().slice(0, 10);
+const weekdays = [
+  /\bsun(day)?\b|रविवार|ஞாயிறு/,
+  /\b(mon(day)?|somvar|somwar)\b|सोमवार|திங்கள்/,
+  /\b(tue(s(day)?)?|mangalvar)\b|मंगलवार|செவ்வாய்/,
+  /\b(wed(nesday)?|budhvar)\b|बुधवार|புதன்/,
+  /\b(thu(rs(day)?)?|guruvar)\b|गुरुवार|வியாழன்/,
+  /\b(fri(day)?|shukravar)\b|शुक्रवार|வெள்ளி/,
+  /\b(sat(urday)?|shanivar)\b|शनिवार|சனி/,
+];
+function passed(date, slot, now) {
+  const hour = new Date(now + 19800000).getUTCHours();
+  return (
+    date === day(0, now) &&
+    ((slot === "morning" && hour >= 12) || (slot === "afternoon" && hour >= 17))
+  );
+}
+function options(c, now, reason) {
+  const fmt = new Intl.DateTimeFormat(
+    { hi: "hi-IN", ta: "ta-IN" }[c.lang] || "en-IN",
+    { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" },
+  );
+  const dates = [0, 1, 2, 3]
+    .map((i) => day(i, now))
+    .filter((d) => valid(d, now) && !passed(d, c.slot, now))
+    .map((d) => fmt.format(new Date(d)));
+  return [
+    reason && say(c, reason),
+    say(c, "chooseDay"),
+    dates.map((d) => d + (c.slot ? " " + say(c, c.slot) : "")).join(" / "),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 const valid = (d, now) =>
   [0, 1, 2, 3].some((i) => day(i, now) === d) && new Date(d).getUTCDay() !== 0;
 export const prohibited =
@@ -127,10 +160,13 @@ export async function turn(c, raw, service, now = Date.now()) {
       delete c.pending;
       return answer("ops");
     }
-    if (q.path === "reattempt" && !valid(q.body.date, now)) {
+    if (
+      q.path === "reattempt" &&
+      (!valid(q.body.date, now) || passed(q.body.date, q.body.slot, now))
+    ) {
       delete c.pending;
       delete c.date;
-      return answer("when");
+      return answer("when", options(c, now, "expired"));
     }
     return answer(q.action, msg("done") + " " + q.summary, q);
   }
@@ -190,9 +226,18 @@ export async function turn(c, raw, service, now = Date.now()) {
         : /in 3 days/.test(t)
           ? 3
           : null;
+  const matches = weekdays
+    .map((re, i) => (re.test(t) ? i : -1))
+    .filter((i) => i >= 0);
+  const weekday = matches[0];
+  const delta = (weekday - new Date(day(0, now)).getUTCDay() + 7) % 7;
   const date =
     t.match(/\d{4}-\d\d-\d\d/)?.[0] ??
-    (offset == null ? null : day(offset, now));
+    (offset != null
+      ? day(offset, now)
+      : weekday != null
+        ? day(delta, now)
+        : null);
   const slot = /morning|subah|सुबह|காலை/.test(t)
     ? "morning"
     : /afternoon|dopahar|दोपहर|மதியம்/.test(t)
@@ -202,18 +247,28 @@ export async function turn(c, raw, service, now = Date.now()) {
         : null;
   if (slot || date || /reschedule|later|sunday|next week/.test(t)) {
     delete c.pending;
-    if (/next week|sunday|रविवार|ஞாயிறு|not tomorrow|not today/.test(t)) {
+    if (
+      /next week|not tomorrow|not today|\bnot (on )?(mon|tue|wed|thu|fri|sat|sun)/.test(
+        t,
+      ) ||
+      matches.length > 1 ||
+      (weekday != null &&
+        (new Date(date).getUTCDay() !== weekday ||
+          (delta === 0 && /\bnext\b/.test(t))))
+    ) {
       delete c.date;
       delete c.slot;
-      return answer("when");
+      return answer("when", options(c, now, "unavailable"));
     }
     if (date) c.date = date;
     if (slot) c.slot = slot;
-    if (!c.slot) return answer("when");
-    if (!valid(c.date, now) || /sunday|next week/.test(t)) {
+    if (!c.date) return answer("when", options(c, now));
+    if (!valid(c.date, now) || passed(c.date, c.slot, now)) {
+      const reason = passed(c.date, c.slot, now) ? "expired" : "unavailable";
       delete c.date;
-      return answer("when");
+      return answer("when", options(c, now, reason));
     }
+    if (!c.slot) return answer("when", c.date + "\n" + msg("chooseTime"));
     return propose(
       "reattempt",
       "reattempt",

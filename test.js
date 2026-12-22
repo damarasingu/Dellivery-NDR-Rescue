@@ -212,7 +212,15 @@ test("voice targets only configured test shipment and approved test destination"
   await voice({ ...c, awb: "two" }, env, fake);
   await voice(c, {}, fake);
   assert.equal(await voice(c, env, fake), "Voice request accepted");
+  assert.equal(await voice(c, env, fake), undefined);
   assert.equal(sent, 1);
+  let body;
+  await voice({...c,voiceAttempted:false,voiceAccepted:false},{...env,TWILIO_TRIAL:"true"},async (_,options)=>{
+    body=options.body;
+    return Response.json({});
+  });
+    assert.match(new URL(body.get("Url")).searchParams.get("Twiml"),/Dellivery/);
+  assert.equal(body.has("Twiml"),false);
 });
 test("brand policy changes prevent a pending action from being confirmed", async () => {
   const c = { ...context(), scope: "ops", brand: "Example" };
@@ -239,4 +247,47 @@ test("unseen phrasing handles alternative time and human escalation", async () =
     (await run(context(), "could I speak to a person please")).intent,
     "ops",
   );
+});
+test("weekday requests preserve the slot and explain elapsed times in India", async () => {
+  const late = Date.parse("2026-12-21T14:52:00Z");
+  const c = context();
+  for (const t of ["deliver on monday", "monday morning", "monday morning"]) {
+    const result = await turn(c, t, null, late);
+    assert.equal(result.intent, "when");
+    if (t.includes("morning")) assert.match(result.text, /passed.*Tuesday/);
+  }
+  assert.equal((await turn(c, "Tuesday", null, late)).intent, "confirm");
+  assert.equal(c.pending.body.date, "2026-12-22");
+  assert.equal(c.pending.body.slot, "morning");
+});
+test("Monday morning is available before noon, and revalidated at confirmation", async () => {
+  const c = context();
+  assert.equal((await run(c, "Monday morning")).intent, "confirm");
+  assert.equal((await turn(c, "yes", null, now + 5 * 3600000)).intent, "when");
+  assert.equal(c.pending, undefined);
+});
+test("split weekday and time in multiple scripts", async () => {
+  for (const [date, slot] of [
+    ["Tuesday", "afternoon"],
+    ["मंगलवार", "दोपहर"],
+    ["செவ்வாய்", "மதியம்"],
+  ]) {
+    const c = context();
+    await run(c, date);
+    await run(c, slot);
+    assert.equal(c.pending.body.date, "2026-12-22");
+    assert.equal(c.pending.body.slot, "afternoon");
+  }
+});
+test("voice reminder uses only safe brand and delivery instructions", async () => {
+  const {reminderXML,trialReminderUrl,voiceDemo} = await import("./extras.js");
+  const c={...voiceDemo,phone:"1234567890",awb:"SECRET-AWB",name:"Priya",address:"private road"};
+  const xml=reminderXML(c);
+  assert.match(xml,/Wakefit order/);
+  assert.doesNotMatch(xml,/1234567890|SECRET-AWB|Priya|private road/);
+  assert.equal(new URL(trialReminderUrl(c)).searchParams.get("Twiml"),xml);
+  assert.doesNotMatch(reminderXML({...c,brand:"<Dial>123<\/Dial>"}),/<Dial>/);
+  assert.match(reminderXML({...c,reason:"ADDRESS_ISSUE"}),/landmark/);
+  assert.match(reminderXML({...c,lang:"ta"}),/ta-IN/);
+  assert.match(reminderXML({...c,lang:"hi"}),/hi-IN/);
 });

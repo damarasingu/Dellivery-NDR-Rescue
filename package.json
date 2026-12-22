@@ -6,6 +6,9 @@
     "node": ">=24"
   },
   "scripts": {
+    "voice:setup": "node voice-enroll.js",
+    "voice:check": "powershell.exe -NoProfile -File ./voice-setup.ps1 -AuthOnly",
+    "voice": "powershell.exe -NoProfile -File ./voice-setup.ps1",
     "sandbox": "node --env-file-if-exists=.env sandbox.js",
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test test.js",

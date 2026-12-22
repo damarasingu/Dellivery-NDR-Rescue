@@ -1,4 +1,12 @@
 const rows = {
+  expired:
+    "That slot has already passed.|वह समय बीत चुका है।|Woh time nikal gaya hai.|அந்த நேரம் கடந்துவிட்டது.",
+  unavailable:
+    "That date is unavailable. We deliver today through the next three days, except Sundays.|यह तारीख उपलब्ध नहीं है। रविवार को डिलीवरी नहीं होती।|Woh date available nahi hai. Sunday ko delivery nahi hoti.|அந்த தேதி கிடைக்கவில்லை. ஞாயிறு டெலிவரி இல்லை.",
+  chooseDay:
+    "Which day works for you?|कौन सा दिन ठीक रहेगा?|Kaunsa din theek rahega?|எந்த நாள் உங்களுக்கு வசதி?",
+  chooseTime:
+    "Would you prefer morning, afternoon or evening?|सुबह, दोपहर या शाम?|Subah, dopahar ya shaam?|காலை, மதியம் அல்லது மாலை?",
   paymentPending:
     "Payment link requested. Payment is still pending.|भुगतान लिंक का अनुरोध किया गया है। भुगतान अभी बाकी है।|Payment link request ho gayi. Payment abhi pending hai.|கட்டண இணைப்பு கோரப்பட்டது. கட்டணம் இன்னும் நிலுவையில் உள்ளது.",
   hello: "Hi!|नमस्ते!|Namaste!|வணக்கம்!",
