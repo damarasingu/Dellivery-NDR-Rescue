@@ -7,7 +7,15 @@ import {
   createCipheriv,
   createDecipheriv,
 } from "node:crypto";
-import { turn, opening, idle, stop, prohibited } from "./agent.js";
+import {
+  turn,
+  opening,
+  idle,
+  stop,
+  prohibited,
+  awaitingLateReply,
+  addressPrompt,
+} from "./agent.js";
 import { say } from "./copy.js";
 import { client, hash } from "./tms.js";
 import { report, voice, voiceDemo } from "./extras.js";
@@ -175,10 +183,11 @@ async function message(c, t, mode, replay = false) {
   } else if (mode === "retry" && c.job) await commit(c);
   else if (
     mode === "take" &&
-    ["waiting", "active"].includes(c.status) &&
+    (["waiting", "active"].includes(c.status) || awaitingLateReply(c)) &&
     !blocked(c)
   ) {
     c.status = "human";
+    delete c.intent;
     log(c, "Operator took over");
   } else if (
     mode === "reply" &&
@@ -186,10 +195,12 @@ async function message(c, t, mode, replay = false) {
     !blocked(c) &&
     !prohibited.test(t)
   ) {
+    delete c.intent;
     log(c, t, "operator");
   } else if (mode === "resume" && c.status === "human" && !blocked(c)) {
     const last = c.history.findLast((h) => h.role !== "event");
     c.status = "active";
+    delete c.intent;
     delete c.pending;
     log(c, "Automation resumed");
     if (last?.role === "customer") {
@@ -206,6 +217,11 @@ async function message(c, t, mode, replay = false) {
     await commit(c);
   } else if (c.job) await commit(c);
   else if (!blocked(c) && ["waiting", "active", "human"].includes(c.status)) {
+    if (awaitingLateReply(c)) {
+      c.status = "active";
+      delete c.intent;
+      log(c, "Customer replied after reminder · agent resumed");
+    }
     if (!replay) log(c, t, "customer");
     c.replied = true;
     if (c.status !== "human") {
@@ -240,13 +256,22 @@ async function message(c, t, mode, replay = false) {
   };
 }
 export const voiceCase =
-  env.LOCAL_VOICE_SESSION === "true" && env.DB_PATH === ":memory:" &&
-  env.HOST === "127.0.0.1" && env.VOICE_TEST_AWB === "LOCAL-TEST"
-    ? create({
-        awb: "LOCAL-TEST", ndr_id: randomUUID(), brand: voiceDemo.brand,
-        reason_code: voiceDemo.reason, address: {city:"Bengaluru"},
-        customer: {preferred_language:voiceDemo.lang}
-      }, "", "ops")
+  env.LOCAL_VOICE_SESSION === "true" &&
+  env.DB_PATH === ":memory:" &&
+  env.HOST === "127.0.0.1" &&
+  env.VOICE_TEST_AWB === "LOCAL-TEST"
+    ? create(
+        {
+          awb: "LOCAL-TEST",
+          ndr_id: randomUUID(),
+          brand: voiceDemo.brand,
+          reason_code: voiceDemo.reason,
+          address: { city: "Bengaluru" },
+          customer: { preferred_language: voiceDemo.lang },
+        },
+        "",
+        "ops",
+      )
     : null;
 if (!voiceCase && ![...cases.values()].some((c) => c.scope === "demo")) {
   for (const [i, r] of reasons.entries())
@@ -277,12 +302,14 @@ const reminderTimer = setInterval(() => {
       voice(c)
         .then((result) => {
           if (result) {
-              c.voiceFinished = result;
+            c.voiceFinished = result;
             log(c, result);
             save(c);
           }
         })
-          .catch(() => {c.voiceFinished = "Voice event unavailable";});
+        .catch(() => {
+          c.voiceFinished = "Voice event unavailable";
+        });
     }
   }
 }, 5000);
@@ -327,6 +354,8 @@ const listener = http
               brand: c.brand,
               status: c.status,
               history: c.history.filter((x) => x.role !== "event"),
+              queued: awaitingLateReply(c),
+              hint: c.status === "active" && !c.pending ? addressPrompt(c) : "",
             },
           ],
           scope: "chat",
@@ -341,8 +370,8 @@ const listener = http
           return json({ error: "Invalid ops token" }, 401);
         const list = [...cases.values()]
           .filter((c) => c.scope === scope)
-          .map(
-            ({
+          .map((item) => {
+            const {
               id,
               awb,
               brand,
@@ -355,7 +384,11 @@ const listener = http
               history,
               job,
               delivery,
-            }) => ({
+            } = item;
+            return {
+              queued: awaitingLateReply(item),
+              hint:
+                status === "active" && !item.pending ? addressPrompt(item) : "",
               id,
               awb,
               brand,
@@ -368,8 +401,8 @@ const listener = http
               history,
               retry: !!job,
               delivery,
-            }),
-          );
+            };
+          });
         const visible = [...cases.values()].filter((c) => c.scope === scope);
         const policies =
           scope === "ops"

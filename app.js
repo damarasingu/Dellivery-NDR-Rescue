@@ -21,6 +21,7 @@ for (const [k, v] of Object.entries(names))
 for (const v of [
   "waiting",
   "active",
+  "awaiting reply",
   "resolved",
   "human",
   "review",
@@ -54,7 +55,26 @@ async function api(path, body, token = sessionStorage.ops || "") {
   return result;
 }
 const badge = (c) =>
-  '<span class="badge ' + c.status + '">' + c.status + "</span>";
+  '<span class="badge ' +
+  c.status +
+  '">' +
+  (c.queued ? "Awaiting reply" : c.status) +
+  "</span>";
+function rescueRate(rescued, contacted) {
+  if (!contacted) return "No data";
+  const hundredths = Math.floor((10000 * rescued) / contacted);
+  const percent = rescued && !hundredths
+    ? "&lt;0.01%"
+    : (hundredths / 100).toFixed(2) + "%";
+  return percent + ' <small style="font-weight:400;white-space:nowrap">' +
+    rescued.toLocaleString("en-IN") + " of " + contacted.toLocaleString("en-IN") + "</small>";
+}
+const shipmentMeaning = {
+  NDR: "Delivery failed. No successful delivery recorded.",
+  REATTEMPT_SCHEDULED: "Another delivery attempt is scheduled.",
+  RTO_CONFIRMED: "Return to the sender has been approved.",
+  DELIVERED: "The carrier has confirmed delivery.",
+};
 function render() {
   if (!data) return;
   document
@@ -64,7 +84,8 @@ function render() {
   const filtered = list.filter(
     (c) =>
       chat ||
-      ((!$("filter").value || $("filter").value === c.status) &&
+      ((!$("filter").value ||
+        $("filter").value === (c.queued ? "awaiting reply" : c.status)) &&
         (!$("reason").value || $("reason").value === c.reason) &&
         (c.awb + " " + c.brand)
           .toLowerCase()
@@ -91,9 +112,7 @@ function render() {
     $("stats").innerHTML = Object.entries({
       Contacted: contacted,
       Resolved: resolved.length,
-      "Rescue rate": contacted
-        ? Math.round((100 * rescued) / contacted) + "%"
-        : "No data",
+      "Rescue rate": rescueRate(rescued, contacted),
       "Median resolution": times.length
         ? ((times[m] + times[(times.length - 1) >> 1]) / 2).toFixed(1) + " min"
         : "No data",
@@ -132,12 +151,15 @@ function render() {
       .join("");
     if (
       $("list").dataset.version !==
-      JSON.stringify([selected, filtered.map((x) => [x.id, x.status, x.lang])])
+      JSON.stringify([
+        selected,
+        filtered.map((x) => [x.id, x.status, x.lang, x.queued]),
+      ])
     ) {
       $("list").innerHTML = inbox || "<p>Try another search or filter.</p>";
       $("list").dataset.version = JSON.stringify([
         selected,
-        filtered.map((x) => [x.id, x.status, x.lang]),
+        filtered.map((x) => [x.id, x.status, x.lang, x.queued]),
       ]);
     }
   }
@@ -174,9 +196,14 @@ function render() {
         "</small></div>",
     )
     .join("");
+  if (c.hint && c.history.at(-1)?.text !== c.hint) {
+    const note = document.createElement("p");
+    note.textContent = c.hint;
+    $("thread").append(note);
+  }
   $("thread").scrollTop = $("thread").scrollHeight;
   if (chat) return;
-  const human = c.status === "human";
+  const human = c.status === "human" && !c.queued;
   const prev = $("role").value;
   $("role").innerHTML =
     '<option value="customer">Customer</option>' +
@@ -190,20 +217,23 @@ function render() {
     "</dd><dt>Handled by</dt><dd>" +
     (human
       ? "Operator"
-      : ["active", "waiting"].includes(c.status)
-        ? "Auto agent"
-        : "Inactive") +
+      : c.queued
+        ? "Agent on reply"
+        : ["active", "waiting"].includes(c.status)
+          ? "Auto agent"
+          : "Inactive") +
     "</dd></dl>" +
     (scope === "ops"
       ? "<small>Last TMS status: " +
         esc(c.delivery || "Unchecked") +
+        "<br>" + (c.delivery ? (Object.hasOwn(shipmentMeaning,c.delivery) ? shipmentMeaning[c.delivery] : "Check again for the latest carrier update.") : "Check to fetch the latest carrier update.") +
         '</small><button data-mode="sync">Check shipment status</button>'
       : "") +
     (c.retry
       ? '<button data-mode="retry">Retry pending write</button>'
       : human
         ? '<button data-mode="resume">Resume agent</button>'
-        : ["active", "waiting"].includes(c.status)
+        : c.queued || ["active", "waiting"].includes(c.status)
           ? '<button data-mode="take">Take over chat</button>'
           : "") +
     '<button id="link">Open customer chat</button><h2>Timeline</h2>' +

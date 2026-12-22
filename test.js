@@ -215,12 +215,16 @@ test("voice targets only configured test shipment and approved test destination"
   assert.equal(await voice(c, env, fake), undefined);
   assert.equal(sent, 1);
   let body;
-  await voice({...c,voiceAttempted:false,voiceAccepted:false},{...env,TWILIO_TRIAL:"true"},async (_,options)=>{
-    body=options.body;
-    return Response.json({});
-  });
-    assert.match(new URL(body.get("Url")).searchParams.get("Twiml"),/Dellivery/);
-  assert.equal(body.has("Twiml"),false);
+  await voice(
+    { ...c, voiceAttempted: false, voiceAccepted: false },
+    { ...env, TWILIO_TRIAL: "true" },
+    async (_, options) => {
+      body = options.body;
+      return Response.json({});
+    },
+  );
+  assert.match(new URL(body.get("Url")).searchParams.get("Twiml"), /Dellivery/);
+  assert.equal(body.has("Twiml"), false);
 });
 test("brand policy changes prevent a pending action from being confirmed", async () => {
   const c = { ...context(), scope: "ops", brand: "Example" };
@@ -280,14 +284,63 @@ test("split weekday and time in multiple scripts", async () => {
   }
 });
 test("voice reminder uses only safe brand and delivery instructions", async () => {
-  const {reminderXML,trialReminderUrl,voiceDemo} = await import("./extras.js");
-  const c={...voiceDemo,phone:"1234567890",awb:"SECRET-AWB",name:"Priya",address:"private road"};
-  const xml=reminderXML(c);
-  assert.match(xml,/Wakefit order/);
-  assert.doesNotMatch(xml,/1234567890|SECRET-AWB|Priya|private road/);
-  assert.equal(new URL(trialReminderUrl(c)).searchParams.get("Twiml"),xml);
-  assert.doesNotMatch(reminderXML({...c,brand:"<Dial>123<\/Dial>"}),/<Dial>/);
-  assert.match(reminderXML({...c,reason:"ADDRESS_ISSUE"}),/landmark/);
-  assert.match(reminderXML({...c,lang:"ta"}),/ta-IN/);
-  assert.match(reminderXML({...c,lang:"hi"}),/hi-IN/);
+  const { reminderXML, trialReminderUrl, voiceDemo } = await import(
+    "./extras.js"
+  );
+  const c = {
+    ...voiceDemo,
+    phone: "1234567890",
+    awb: "SECRET-AWB",
+    name: "Priya",
+    address: "private road",
+  };
+  const xml = reminderXML(c);
+  assert.match(xml, /Wakefit order/);
+  assert.doesNotMatch(xml, /1234567890|SECRET-AWB|Priya|private road/);
+  assert.equal(new URL(trialReminderUrl(c)).searchParams.get("Twiml"), xml);
+  assert.doesNotMatch(
+    reminderXML({ ...c, brand: "<Dial>123<\/Dial>" }),
+    /<Dial>/,
+  );
+  assert.match(reminderXML({ ...c, reason: "ADDRESS_ISSUE" }), /landmark/);
+  assert.match(reminderXML({ ...c, lang: "ta" }), /ta-IN/);
+  assert.match(reminderXML({ ...c, lang: "hi" }), /hi-IN/);
+});
+test("labelled address retains street and PIN and asks only for landmark", async () => {
+  const c = { ...context(), reason: "ADDRESS_ISSUE" };
+  const a = await run(
+    c,
+    "house number -123, street - Lake View Colony, 560038",
+  );
+  assert.match(a.text, /nearby landmark/);
+  assert.equal(c.addr.line1, "123, Lake View Colony");
+  assert.equal(c.addr.pincode, "560038");
+  assert.equal(
+    (await run(c, "I already sent the house number")).intent,
+    "where",
+  );
+  assert.equal((await run(c, "landmark - City Library")).intent, "confirm");
+  const b = (await run(c, "yes")).write.body;
+  assert.equal(b.landmark, "City Library");
+  assert.equal(b.line1, "123, Lake View Colony");
+  assert.equal(b.pincode, "560038");
+});
+test("address details can arrive separately or after the PIN", async () => {
+  const c = { ...context(), reason: "ADDRESS_ISSUE" };
+  await run(c, "42");
+  await run(c, "street - Green Road");
+  const a = await run(c, "560038, near Railway Station");
+  assert.equal(a.intent, "confirm");
+  assert.equal(c.pending.body.line1, "42, Green Road");
+  assert.equal(c.pending.body.landmark, "Railway Station");
+});
+test("only unanswered automatic handoffs qualify for auto-resume", async () => {
+  const { awaitingLateReply } = await import("./agent.js");
+  const c = { status: "waiting", last: 0, history: [] };
+  idle(c, 1, 1);
+  idle(c, 2, 1);
+  assert.equal(awaitingLateReply(c), true);
+  c.history.push({ role: "operator" });
+  assert.equal(awaitingLateReply(c), false);
+  assert.equal(awaitingLateReply({ status: "human", history: [] }), false);
 });

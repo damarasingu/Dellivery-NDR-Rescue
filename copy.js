@@ -1,4 +1,13 @@
 const rows = {
+  onlyLandmark:
+    "Thanks, I have your house number, street and PIN. What’s a nearby landmark, such as a school or shop?|घर नंबर, सड़क और पिन मिल गए हैं। पास का कोई लैंडमार्क बताएं, जैसे स्कूल या दुकान।|House number, street aur PIN mil gaye. Bas paas ka landmark bata dein, jaise school ya shop.|வீட்டு எண், தெரு, பின்கோடு கிடைத்தன. அருகிலுள்ள பள்ளி அல்லது கடை போன்ற அடையாளத்தை மட்டும் சொல்லுங்கள்.",
+  remaining:
+    "Thanks. I still need the following details only. Please send your|धन्यवाद। अब केवल ये जानकारी भेजें|Thanks, ab sirf ye bhejein|நன்றி. மீதமுள்ள இந்த விவரங்களை மட்டும் அனுப்பவும்",
+  house: "house number|घर नंबर|house number|வீட்டு எண்",
+  street: "street or locality|सड़क या इलाका|street ya area|தெரு அல்லது பகுதி",
+  landmark:
+    "nearby landmark|पास का लैंडमार्क|paas ka landmark|அருகிலுள்ள அடையாளம்",
+  postal: "six-digit PIN|छह अंकों का पिन|6 digit PIN|ஆறு இலக்க பின்கோடு",
   expired:
     "That slot has already passed.|वह समय बीत चुका है।|Woh time nikal gaya hai.|அந்த நேரம் கடந்துவிட்டது.",
   unavailable:

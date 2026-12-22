@@ -85,26 +85,81 @@ export const stop = (t) =>
     t.trim(),
   );
 function address(t, a) {
+  t = t.trim().replace(/\r?\n+/g, ", ");
+  if (
+    /^(?:yes|ok|okay|correct|haan|हाँ|ஆம்|சரி)[. !]*$|already (sent|gave|shared|provided)|what else|i sent|i gave|i shared/i.test(
+      t,
+    )
+  )
+    return a;
   const pin = t.match(/\b\d{5,6}\b/)?.[0];
   if (pin) a.pincode = pin;
   let s = t
     .replace(/^.*(?:[।.]\s+|address[: ]+|it is |पता:|முகவரி:)/i, "")
     .replace(
-      /[, ]*(?:(?:pin(?:code)?|पिनकोड|பின்கோடு)[: ]*)?\b\d{5,6}\b.*$/i,
-      "",
+      /(?:pin(?:\s*code)?|पिनकोड|பின்கோடு)?\s*[:=-]?\s*\b\d{5,6}\b/i,
+      " ",
     )
-    .trim();
+    .replace(/,\s*,/g, ",")
+    .replace(/^[ ,:-]+|[ ,;]+$/g, "")
+    .replace(/^(?:house|door|flat)\s*(?:number|no\.?|#)\s*[:=-]?\s*/i, "")
+    .replace(/(^|,\s*)(?:street|road)(?: name)?\s*[:=-]\s*/i, "$1");
   const mark =
     s.match(
-      /(?:^|[ ,]+)(?:near|landmark|opposite|beside|लैंडमार्क|அடையாளம்)[: ]+(.+)$/i,
+      /(?:^|[ ,]+)(?:near(?:by)?|land\s*mark|opposite|opp\.?|beside|next to|लैंडमार्क|அடையாளம்)(?:\s+is)?[: =-]+(.+)$/i,
     ) || s.match(/(?:^|,\s*)([^,]+?)\s+(?:ke paas|के पास|அருகில்)$/i);
   if (mark) {
     a.landmark = mark[1].trim();
     s = s.slice(0, mark.index);
   }
-  if (/\d/.test(s) && s.length >= 3) a.line1 = s.trim();
-  else if (!pin && !mark && a.line1 && !a.landmark) a.landmark = s;
+  s = s.replace(/^[ ,]+|[ ,]+$/g, "");
+  if (/\d/.test(s)) {
+    if (/^[A-Z]?\d+[A-Z]?$/i.test(s) && a.line1 && !/\d/.test(a.line1))
+      a.line1 = s + ", " + a.line1;
+    else a.line1 = s;
+  } else if (
+    s &&
+    !mark &&
+    !pin &&
+    !/address|wrong|galat|missing|change/i.test(t)
+  ) {
+    if (a.line1 && !hasStreet(a.line1)) a.line1 += ", " + s;
+    else if (a.line1 && !a.landmark) a.landmark = s;
+    else if (!a.line1 && /street|road|colony|lane|nagar|layout/i.test(s))
+      a.line1 = s;
+  }
   return a;
+}
+function hasStreet(line) {
+  return /[\p{L}\p{M}]{2,}/u.test(
+    (line || "").replace(
+      /^(?:house|flat|plot|door|unit|apt)\s*(?:number|no\.?)?\s*/i,
+      "",
+    ),
+  );
+}
+export function addressPrompt(c) {
+  const a = c.addr;
+  if (!a) return "";
+  const missing = [];
+  if (!/\d/.test(a.line1 || "")) missing.push("house");
+  if (!hasStreet(a.line1)) missing.push("street");
+  if (!a.landmark) missing.push("landmark");
+  if (!/^[1-9]\d{5}$/.test(a.pincode)) missing.push("postal");
+  if (!missing.length) return "";
+  if (missing.length === 4) return say(c, "where");
+  if (missing.length === 1 && missing[0] === "landmark")
+    return say(c, "onlyLandmark");
+  return (
+    say(c, "remaining") + " " + missing.map((k) => say(c, k)).join(", ") + "."
+  );
+}
+export function awaitingLateReply(c) {
+  return (
+    c.status === "human" &&
+    c.intent === "no_reply" &&
+    !c.history.some((h) => h.role === "operator")
+  );
 }
 export async function turn(c, raw, service, now = Date.now()) {
   let t = raw.trim().toLowerCase();
@@ -281,11 +336,18 @@ export async function turn(c, raw, service, now = Date.now()) {
     guess === "where" ||
     c.addr ||
     c.reason === "ADDRESS_ISSUE" ||
-    /address|landmark|pincode|flat |पता|முகவரி|\d{6}/.test(t)
+    /address|landmark|pincode|flat |house (?:no|number)|पता|முகவரி|\d{6}/.test(
+      t,
+    )
   ) {
     delete c.pending;
     const a = address(raw, (c.addr ??= { city: c.city }));
-    if (!a.line1 || !a.landmark) return answer("where");
+    const prompt = addressPrompt(c);
+    if (prompt)
+      return answer(
+        !a.line1 || !hasStreet(a.line1) || !a.landmark ? "where" : "pin",
+        prompt,
+      );
     if (!/^[1-9]\d{5}$/.test(a.pincode) || !(await service(a.pincode)))
       return answer("pin");
     return propose(
