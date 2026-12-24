@@ -1,30 +1,33 @@
 # Dellivery NDR Rescue
 
-When a delivery fails because the driver cannot find a building, the customer may only need to add a landmark. Dellivery NDR Rescue asks for that detail in a WhatsApp-style chat, confirms the corrected address, and updates the carrier's transport management system (TMS). The operations team can follow the conversation, take over, and check what happened to the shipment.
+[**Open the live demo**](https://dellivery-ndr-rescue-7gb0.onrender.com/) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Walkthrough](docs/walkthrough.md) · [Evaluation API](#automated-evaluation-api)
+
+A driver can’t find a building. The customer sends “behind City Park” in chat. Dellivery NDR Rescue combines that landmark with the address already provided, checks the PIN and asks for confirmation before updating the transport management system (TMS).
+
+Customers can also reschedule, request a prepaid link or decline the order in **English, Hinglish, Hindi or Tamil**. Operators can follow each shipment’s timeline and take over the conversation.
 
 The challenge brief estimates that **18% of cash-on-delivery orders fail on the first attempt** and each return to origin (RTO) costs the brand **₹150 to ₹200**. The pilot targets the time between a failed attempt and a return, when a customer can still help resolve the problem.
 
-[Try the demo](#try-the-demo) · [Review the architecture](ARCHITECTURE.md) · [Verify the results](#verify-the-results) · [Read the discovery note](docs/discovery.md) · [Walkthrough](docs/walkthrough.md)
-
 ## Try the demo
 
-With **Node.js 24** installed, run this from the repository root. The app uses built-in SQLite and browser JavaScript. No package installation, account, or model key is required.
+**No login required.** The [public dashboard](https://dellivery-ndr-rescue-7gb0.onrender.com/) opens a shared simulation. Use fictional details because other visitors can see the inbox. Render Free may take a minute to wake after inactivity.
 
-~~~sh
-npm start
-~~~
+### Rescue a delivery in two minutes
 
-Open [the local dashboard](http://127.0.0.1:3920). Choose **New case → Address issue → English → Start chat**. You play the customer. Fill in the address boxes, choose **Review address**, then edit or confirm. To test free-text chat instead, use the messages below. The agent replies automatically. Use **Open customer chat** to see the conversation separately while keeping the operations dashboard open.
+1. Choose **New case → Address issue → English → Start chat**. You play the customer. Use **Open customer chat** to watch both sides of the conversation in separate tabs.
+2. Enter `12B` for the house number, `Lake Road` for the street, `Behind City Park` for the landmark, `Bengaluru` for the city and `111111` for the PIN.
+3. Choose **Review address**. The demo rejects this PIN and retains the other four fields. Change only the PIN to `560038` and review again.
+4. Check the summary. Select **Edit address** to revise it or **Confirm address** to finish. Look for **Simulation accepted · address** in the timeline and the updated rescue count.
 
-| Send one message at a time | What to look for |
+Prefer typing? In another address case, send `Flat 12, Lake Road, 560038`, then `Behind City Park`. The agent combines the two messages and asks for confirmation. The simulation checks PIN format and rejects repeated digits. The sandbox checks whether the carrier serves the PIN.
+
+### Who can test what?
+
+| Access | What you can verify |
 | --- | --- |
-| `Flat 12, Lake Road, 560038` | The agent keeps the address and PIN and asks for the missing landmark. |
-| `Near City Park` | It reads back the combined address for confirmation. Check that the original details are still there. |
-| `Yes` | The timeline records the simulated address update. Check the rescue count above the inbox. |
-
-This browser demo uses fictional shipments, simulated writes and basic PIN validation. Use fictional details only. The [sandbox path](#connect-to-the-challenge-sandbox) exercises the hosted TMS, including serviceability checks.
-
-Choose **Voice preview** to hear a 16-second English Wakefit reminder generated with Sound. Anyone can play the sample without a login, phone number or call. The live Twilio voice differs from this recording.
+| Public demo | Chat, address forms, simulated updates, human takeover, metrics and costs. Choose **Voice preview** to hear a 16-second English Wakefit sample with a transcript. Playback places no call. |
+| Protected Ops inbox | The hosted pilot imported 2,000 sandbox events. Operators can configure brands, check shipment status and schedule a controlled Twilio test. [Run your own sandbox inbox](#connect-to-the-challenge-sandbox) to explore the workflow with your own credentials. |
+| Evaluator with a sandbox key | Use the [evaluation API](#automated-evaluation-api) to start a conversation, send customer messages and verify writes in the TMS. No Ops login is needed. |
 
 ### What else to try
 
@@ -34,7 +37,7 @@ Choose **Voice preview** to hear a 16-second English Wakefit reminder generated 
 | Switch from cash to prepaid | Start **Cash unavailable** and send `UPI link bhej do`. Confirm the request. Payment can still be pending. |
 | Refuse an order | Start **Refused** and decline the shipment. Inspect the return confirmation and timeline. A return counts as resolved but contributes zero rescues. |
 | Human intervention | Select **Take over chat**, reply as the operator, then choose **Resume agent** to hand back control. |
-| No reply | Set `REMINDER_MINUTES=0.25` in `.env` and restart. Wait for one reminder and then handoff. A late reply resumes automation if an operator hasn't intervened. |
+| No reply (local) | Set `REMINDER_MINUTES=0.25` in `.env` and restart. Wait for one reminder and then handoff. A late reply resumes automation if an operator hasn't intervened. |
 | Opt out | Send `STOP` in a fresh case. The timeline records the opt-out and the agent stays silent. |
 
 ## How a failed delivery moves through the system
@@ -47,8 +50,10 @@ flowchart LR
     A <-->|Questions and replies| C[Customer web chat]
     A -->|Confirmed action| W[Write worker]
     W -->|Retry with the same key| T
-    A --> S[(SQLite)]
+    A --> S[Encrypted case records]
     W --> S
+    S --> N[(Hosted Neon Postgres)]
+    S --> L[(Local SQLite)]
     S --> O[Operations desk]
     O -->|Human takeover| A
 ~~~
@@ -77,6 +82,16 @@ To reproduce the replay, extract the [challenge pilot pack](https://d2ufls9ug2ki
 
 **Scope of the result.** The agent was tuned on these 300 examples. The score measures regression performance on known examples. Accuracy on unseen conversations, actual delivery rates and savings still need field validation.
 
+## Run locally
+
+With **Node.js 24** installed, run this from the repository root. The app uses built-in SQLite and browser JavaScript. No package installation, account, or model key is required.
+
+~~~sh
+npm start
+~~~
+
+Open [the local dashboard](http://127.0.0.1:3920). The default demo runs with SQLite. For Neon, first run `npm ci` and configure a separate development database.
+
 ## Connect to the challenge sandbox
 
 1. Run `npm run sandbox` in a second terminal. The launcher uses `TMS_API_KEY` if configured. Otherwise it creates a test tenant once and saves its key in `.private-key`.
@@ -85,7 +100,7 @@ To reproduce the replay, extract the [challenge pilot pack](https://d2ufls9ug2ki
 
 ### Automated evaluation API
 
-The sandbox launcher enables these routes. For `npm start`, set `ENABLE_EVAL=true` in `.env` before starting. Both routes accept JSON. The first reads the shipment using the evaluator's key. Use the returned conversation ID in the second route.
+The hosted base URL is `https://dellivery-ndr-rescue-7gb0.onrender.com`. Send `Content-Type: application/json`. The sandbox launcher also enables these routes. For `npm start`, set `ENABLE_EVAL=true` in `.env` before starting. Both routes accept JSON. The first reads the shipment using the evaluator's key. Use the returned conversation ID in the second route.
 
 | POST endpoint | JSON input | JSON output |
 | --- | --- | --- |
@@ -107,13 +122,32 @@ node smoke.js
 
 </details>
 
-## Configuration and optional integrations
+## Configuration and deployment
 
 For a fresh checkout, copy [`.env.example`](.env.example) to `.env` if you need overrides. Supply both `OPS_TOKEN` and `TMS_API_KEY` for polling on the normal server. Keep `DATA_SECRET` stable across restarts. If omitted, the app generates `.private-secret` locally. Losing the secret makes encrypted records unreadable. Keep all credentials and private files out of Git.
 
 - **Brands** appears after Ops login. Choose a brand, greeting style, supported languages and allowed actions. Changes persist in SQLite and override brands.json for this ops database. Existing greetings do not change. Disabled actions go to a human, while STOP remains available.
 - To enable the optional model, install Ollama locally, make a model available and set OLLAMA_MODEL=llama3.1:8b in .env. Clear the variable to disable inference. Only ambiguous messages with known intent words qualify. Phone-like numeric input and address cases bypass the model. The model produces one of five routing labels. The app validates changes and asks for explicit confirmation. The 300 sample replay used zero model requests and is not a benchmark of the LLM.
-- The optional voice adapter is off by default. For a controlled provider test, configure TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM, VOICE_TEST_AWB and VOICE_TEST_TO (a consenting test number in E.164 format). Set VOICE_ENABLED=true only when ready for a potentially billable call. At the no-reply handoff, only the matching ops AWB uses this adapter. It uses the brand, language and failure reason to generate a test reminder. The separate HTTPS webhook option remains available for other ops shipments if configured. Leave both options disabled to prevent all outbound calls. Provider acceptance does not prove the phone was answered.
+
+### Storage and hosting
+
+The live pilot runs one Node.js 24 Docker service on Render Free with Neon Postgres in Singapore. In a restart test, the agent retained an incomplete address, accepted the missing landmark after restart and completed the correction. Background polling and reminders pause while the service sleeps.
+
+With a dedicated Neon project, set `NEON_DATABASE_URL` and keep `DATA_SECRET` stable. Docker installs the driver. For local use with Neon, run `npm ci` first. The single server restores encrypted records at boot and batches changes to Postgres. It waits for storage before submitting a shipment write and before returning successful chat responses. Run one writer only. An abrupt shutdown may lose background changes awaiting flush. The local SQLite files are separate and are never uploaded.
+
+For a separate deployment, build the [Dockerfile](Dockerfile), set `HOST=0.0.0.0`, use HTTPS and enable `ENABLE_EVAL=true` for grading. For SQLite deployments, mount persistent storage at `/data`. The customer channel is a WhatsApp-style web chat. Production use would need a messaging provider, stronger operator authentication, retention controls and load testing.
+
+### Live voice tests
+
+The public preview uses a recorded sample. The hosted Twilio test uses a different voice and requires Ops login. Calls can use trial credit or incur charges.
+
+Configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` and `VOICE_TEST_TO` privately. Use international phone numbers and set `TWILIO_TRIAL=true` for a trial account. Set `OPS_VOICE_TEST=true`, `VOICE_ENABLED=true` and `VOICE_TEST_AWB=OPS-TEST` for the protected workflow.
+
+1. Choose **Test voice reminder**, select the country code and enter your own verified number. Confirm consent, type `CALL` and select **Schedule test**.
+2. A synthetic Wakefit case receives a chat reminder after about 30 seconds. Reply before the 60-second handoff to cancel. If unanswered, the server requests one call to the entered number.
+3. Inspect the timeline for the provider response. The test expires after two minutes and has a five-minute cooldown. Provider acceptance alone cannot confirm that anyone answered.
+
+The server checks the exact destination against the configured test number, optional comma-separated `VOICE_VERIFIED_TO` entries and Twilio’s verified caller IDs. Only configure previously verified numbers. Twilio restrictions still apply. An unapproved number never redirects to another phone. Regular shipments cannot trigger this hosted test.
 
 <details>
 <summary>Test one personalized Twilio voice reminder on Windows</summary>
@@ -124,18 +158,6 @@ The helper detects trial accounts and supplies a custom Twimlets Echo URL with t
 
 </details>
 
-## Deployment and pilot boundaries
-
-Run one always-on Node 24 process behind HTTPS, or build the [Dockerfile](Dockerfile) and mount persistent storage at `/data`. Set `HOST=0.0.0.0`, a stable random `DATA_SECRET`, and separate operations credentials. Enable the evaluation routes for grading and verify both endpoints from outside the deployment.
-
-The [public demo](https://dellivery-ndr-rescue-7gb0.onrender.com/) is hosted on Render Free. It can sleep after inactivity, delaying reminders. The demo inbox is shared, so only use fictional details. Customer chat runs in the browser. A production rollout would require a WhatsApp transport, consent and retention controls, stronger operator access management and load testing.
-
 ## AI usage log
 
-Codex assisted with brief analysis, implementation, interface design, documentation, tests and sandbox verification. At runtime, the local classifier compares short character sequences against known phrases. Optional Ollama inference receives only selected intent words. The application controls validation, confirmation and TMS writes.
-
-### Hosted storage and voice tests
-
-With a dedicated Neon project, set `NEON_DATABASE_URL` and keep `DATA_SECRET` stable. Docker installs the driver. For local use with Neon, run `npm ci` first. The single server restores encrypted records at boot and batches changes to Postgres. It waits for storage before submitting a shipment write and before returning successful chat responses. Run one writer only. An abrupt shutdown may lose background changes awaiting flush. The local SQLite files are separate and are never uploaded.
-
-To allow controlled tests, set `OPS_VOICE_TEST=true`, `VOICE_ENABLED=true`, `VOICE_TEST_AWB=OPS-TEST` and configure the Twilio settings above. An authenticated operator must choose **Test voice reminder** and enter their own verified number, consent and type `CALL`. A synthetic Wakefit case receives one reminder after about 30 seconds. If unanswered for another 30 seconds it can call only the exact number entered. The server checks the configured verified test phone, optional comma-separated `VOICE_VERIFIED_TO` entries and Twilio verified caller IDs. Only configure numbers previously verified with Twilio. Trial restrictions still apply. An unapproved destination never redirects to another number. Reply before handoff to cancel. Tests expire after two minutes and have a five-minute cooldown. Regular shipments cannot trigger this test. Calls may use trial credit or incur charges.
+Codex assisted with discovery, implementation, interface design, documentation, testing and deployment. Sound generated the English Wakefit preview. The runtime agent uses rules and a local character-trigram classifier. Optional Ollama inference receives only selected intent words. Application code validates actions and handles confirmation and writes.
