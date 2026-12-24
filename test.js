@@ -344,3 +344,65 @@ test("only unanswered automatic handoffs qualify for auto-resume", async () => {
   assert.equal(awaitingLateReply(c), false);
   assert.equal(awaitingLateReply({ status: "human", history: [] }), false);
 });
+
+test("cloud flush retains edits made during a pending write", async () => {
+  const {writeQueue} = await import("./cloud.js");
+  const seen = [];
+  const queue = writeQueue(async rows => {
+    seen.push(rows[0].data);
+    if (seen.length === 1) queue.put("a", "new");
+  });
+  queue.put("a", "old");
+  await Promise.all([queue.flush(), queue.flush()]);
+  assert.deepEqual(seen, ["old", "new"]);
+});
+
+test("cloud retries failed batches and coalesces duplicate IDs", async () => {
+  const {writeQueue} = await import("./cloud.js");
+  let fail = true;
+  const sizes = [];
+  const queue = writeQueue(async rows => {
+    if (fail) throw Error("offline");
+    sizes.push(rows.length);
+  });
+  for (let i=0;i<101;i++) queue.put(String(i), "record");
+  await assert.rejects(queue.flush());
+  queue.put("0", "replacement");
+  fail = false;
+  await queue.flush();
+  assert.deepEqual(sizes, [100,1]);
+});
+
+test("only authenticated operators with explicit confirmation can arm a voice test", async () => {
+  const {spawn} = await import("node:child_process");
+  const {randomUUID} = await import("node:crypto");
+  const {once} = await import("node:events");
+  const token = randomUUID();
+  const child = spawn(process.execPath, ["server.js"], {env:{
+    PATH:process.env.PATH, SystemRoot:process.env.SystemRoot,
+    DATA_SECRET: randomUUID(), DB_PATH:":memory:", HOST:"127.0.0.1", PORT:"0",
+    OPS_TOKEN:token, VOICE_ENABLED:"true", OPS_VOICE_TEST:"true",VOICE_TEST_AWB:"OPS-TEST",
+    TWILIO_ACCOUNT_SID:"invalid",TWILIO_AUTH_TOKEN:"fake",TWILIO_FROM:"fake",VOICE_TEST_TO:"fake"
+  }});
+  try {
+    const [line] = await once(child.stdout, "data");
+    const url = "http://127.0.0.1:" + String(line).trim().split(" ").at(-1);
+    const arm = (key,confirm) => fetch(url+"/api/voice-test",{
+      method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},
+      body:JSON.stringify({confirm})
+    });
+    assert.equal((await arm("incorrect","CALL")).status,403);
+    assert.equal((await arm(token,"")).status,403);
+    const result = await arm(token,"CALL");
+    assert.equal(result.status,200);
+    const {id} = await result.json();
+    assert.equal((await arm(token,"CALL")).status,429);
+    const demo = await (await fetch(url+"/api/list")).json();
+    assert.equal(demo.voiceTest,false);
+    assert.ok(!demo.list.some(c => c.id===id));
+    const cancel = await fetch(url+"/api/chat",{method:"POST",headers:{
+      "Content-Type":"application/json",Authorization:"Bearer "+token
+    },body:JSON.stringify({id,mode:"customer",text:"hello"})});
+    assert.equal(cancel.status,200);
+  } finally {child.kill();}
+});

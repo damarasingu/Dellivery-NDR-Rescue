@@ -1,4 +1,5 @@
 import http from "node:http";
+import { connectCloud } from "./cloud.js";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -21,7 +22,7 @@ import { client, hash } from "./tms.js";
 import { report, voice, voiceDemo } from "./extras.js";
 import { policy, configure } from "./agent.js";
 const env = process.env,
-  db = new DatabaseSync(env.DB_PATH || "rescue.sqlite");
+  db = new DatabaseSync(env.NEON_DATABASE_URL ? ":memory:" : env.DB_PATH || "rescue.sqlite");
 db.exec("PRAGMA busy_timeout = 5000");
 db.exec(
   "CREATE TABLE IF NOT EXISTS policies(brand TEXT PRIMARY KEY, settings TEXT)",
@@ -50,6 +51,19 @@ function open(row) {
     Buffer.concat([dec.update(b.subarray(28)), dec.final()]).toString(),
   );
 }
+if (env.NEON_DATABASE_URL && !env.DATA_SECRET) throw Error("Cloud storage requires DATA_SECRET");
+const cloud = env.NEON_DATABASE_URL
+  ? await connectCloud(env.NEON_DATABASE_URL, (id, data) => {
+      const record = open({data});
+      if (id.startsWith("case:") && id === "case:" + record.id)
+        db.prepare("INSERT INTO cases VALUES(?,?)").run(record.id, data);
+      else if (id.startsWith("block:"))
+        db.prepare("INSERT INTO blocked VALUES(?)").run(record.contact);
+      else if (id.startsWith("policy:")) configure("ops", record.brand, record.settings);
+      else throw Error("Unexpected cloud record");
+    }).catch(() => {throw Error("Cloud restore failed. Verify Neon and DATA_SECRET.");})
+  : null;
+if (cloud) setInterval(() => cloud.flush().catch(() => console.warn("Storage retry pending")), 2000).unref();
 const cases = new Map(
   db
     .prepare("SELECT * FROM cases")
@@ -57,7 +71,9 @@ const cases = new Map(
     .map((row) => [row.id, open(row)]),
 );
 function save(c) {
-  db.prepare("INSERT OR REPLACE INTO cases VALUES(?,?)").run(c.id, seal(c));
+  const data = seal(c);
+  db.prepare("INSERT OR REPLACE INTO cases VALUES(?,?)").run(c.id, data);
+  cloud?.put("case:" + c.id, data);
   cases.set(c.id, c);
 }
 const blocked = (c) =>
@@ -137,6 +153,7 @@ async function commit(c) {
   c.status = "review";
   log(c, "Submitting " + write.path);
   save(c);
+  await cloud?.flush();
   try {
     if (c.key)
       await client(c.key).request(
@@ -212,6 +229,7 @@ async function message(c, t, mode, replay = false) {
   } else if (mode !== "customer") throw Error("invalid");
   else if (stop(t) && c.status !== "blocked" && c.job?.intent !== "opt_out") {
     db.prepare("INSERT OR IGNORE INTO blocked VALUES(?)").run(c.contact);
+    cloud?.put("block:" + c.contact, seal({contact:c.contact}));
     log(c, "Opt-out received");
     c.job = await turn(c, t);
     await commit(c);
@@ -277,10 +295,17 @@ if (!voiceCase && ![...cases.values()].some((c) => c.scope === "demo")) {
   for (const [i, r] of reasons.entries())
     demo(r, ["en", "hinglish", "hi", "ta", "en"][i]);
 }
+await cloud?.flush();
+const opsVoice = env.OPS_VOICE_TEST === "true" && env.VOICE_ENABLED === "true" &&
+  env.VOICE_TEST_AWB === "OPS-TEST" && !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM && env.VOICE_TEST_TO);
 async function poll() {
   try {
-    for await (const e of client(env.TMS_API_KEY).events())
+    let count = 0;
+    for await (const e of client(env.TMS_API_KEY).events()) {
       create(e, env.TMS_API_KEY, "ops");
+      if (++count % 50 === 0) await cloud?.flush();
+    }
+    await cloud?.flush();
   } catch {
     console.warn("Feed unavailable, will retry");
   }
@@ -293,13 +318,15 @@ const reminderTimer = setInterval(() => {
     const event = idle(
       c,
       Date.now(),
-      Number(env.REMINDER_MINUTES || 30) * 60000,
+      c.voiceTest ? 30000 : Number(env.REMINDER_MINUTES || 30) * 60000,
     );
     if (!event) continue;
     log(c, event, event === "handoff" ? "event" : "agent");
     save(c);
-    if (event === "handoff" && !blocked(c)) {
-      voice(c)
+    if (event === "handoff" && !blocked(c) &&
+        (env.OPS_VOICE_TEST !== "true" || (c.voiceTest && Date.now() < c.voiceDeadline))) {
+      Promise.resolve(cloud?.flush()).then(() => blocked(c) ||
+        (c.voiceTest && Date.now() >= c.voiceDeadline) ? undefined : voice(c))
         .then((result) => {
           if (result) {
             c.voiceFinished = result;
@@ -417,6 +444,8 @@ const listener = http
           list,
           scope,
           costs: report(visible),
+          voiceTest: scope === "ops" && opsVoice,
+          storage: scope === "ops" ? (cloud ? "Neon" : "SQLite") : undefined,
           policies,
           model: env.OLLAMA_MODEL || null,
         });
@@ -434,6 +463,20 @@ const listener = http
       }
       const b = JSON.parse(raw),
         isEval = path.startsWith("/api/eval/");
+      if (path === "/api/voice-test") {
+        if (scope !== "ops" || !opsVoice || b.confirm !== "CALL") return json({},403);
+        if ([...cases.values()].some(c => c.voiceTest && Date.now()-c.start < 300000))
+          return json({error:"Wait five minutes between voice tests."},429);
+        const c = create({awb:"OPS-TEST", ndr_id:randomUUID(), brand:voiceDemo.brand,
+          reason_code:voiceDemo.reason, address:{city:"Bengaluru"},
+          customer:{preferred_language:"en"}}, "", "ops");
+        c.voiceTest = true;
+        c.voiceDeadline = Date.now()+120000;
+        log(c, "Voice test armed. Reply within 60 seconds to cancel.");
+        save(c);
+        await cloud?.flush();
+        return json({id:c.id});
+      }
       if (path === "/api/policy") {
         if (scope !== "ops") return json({}, 403);
         if (
@@ -450,6 +493,8 @@ const listener = http
           b.brand,
           JSON.stringify(policy({ scope, brand: b.brand })),
         );
+        cloud?.put("policy:" + hash(b.brand), seal({brand:b.brand,settings:policy({scope,brand:b.brand})}));
+        await cloud?.flush();
         return json({ ok: true });
       }
       if (isEval && env.ENABLE_EVAL !== "true") return json({}, 404);
@@ -468,6 +513,7 @@ const listener = http
         );
         c.evalEnabled = true;
         save(c);
+        await cloud?.flush();
         return json({
           conversation_id: c.id,
           messages: blocked(c)
@@ -484,7 +530,11 @@ const listener = http
         reasons.includes(b.reason) &&
         ["en", "hi", "ta", "hinglish"].includes(b.lang)
       )
-        return json({ id: demo(b.reason, b.lang).id });
+      {
+        const id = demo(b.reason, b.lang).id;
+        await cloud?.flush();
+        return json({id});
+      }
       const match = path.match(/^\/api\/eval\/conversations\/(\w+)\/messages$/);
       if (!match && path !== "/api/chat") return json({}, 404);
       const c = cases.get(match?.[1] || b.id);
@@ -504,7 +554,11 @@ const listener = http
         (!b.text?.trim() || b.text.length > 1500)
       )
         return json({}, 400);
-      return json(await serial(c.id, () => message(c, b.text, mode)));
+      return json(await serial(c.id, async () => {
+        const result = await message(c, b.text, mode);
+        await cloud?.flush();
+        return result;
+      }));
     } catch (e) {
       json(
         {
@@ -516,7 +570,7 @@ const listener = http
     }
   })
   .listen(Number(env.PORT || 3920), env.HOST || "127.0.0.1", () =>
-    console.log("Dellivery server ready on port " + (env.PORT || 3920)),
+    console.log("Dellivery server ready on port " + listener.address().port),
   );
 export function closeVoiceSession() {
   if (!voiceCase) return;

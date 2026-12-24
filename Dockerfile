@@ -1,5 +1,7 @@
 FROM node:24-slim
 WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev --ignore-scripts
 COPY --chown=node:node *.js *.json index.html style.css ./
 RUN mkdir /data && chown node:node /data /app
 USER node

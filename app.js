@@ -96,7 +96,8 @@ function render() {
   selected = c?.id;
   if (!chat) {
     $("scope").textContent =
-      scope === "ops" ? "TMS · OPERATIONS" : "SIMULATION · TEST DATA";
+      scope === "ops" ? "TMS · OPERATIONS · " + data.storage : "SIMULATION · TEST DATA";
+    $("voiceTest").hidden = !data.voiceTest;
     $("new").hidden = scope !== "demo";
     $("brands").hidden = scope !== "ops";
     $("access").textContent = sessionStorage.ops ? "Log out" : "Ops login";
@@ -303,6 +304,14 @@ $("send").onsubmit = (e) => {
 for (const id of ["search", "filter", "reason"]) $(id).oninput = render;
 const modal = document.querySelector("dialog");
 $("new").onclick = () => modal.showModal();
+$("voiceTest").onclick = async () => {
+  if (prompt("One potentially billable Twilio call to the configured verified phone after 60 seconds without a reply. Type CALL to arm this test.") !== "CALL") return;
+  try {
+    selected = (await api("voice-test", {confirm:"CALL"})).id;
+    for (const id of ["search", "filter", "reason"]) $(id).value = "";
+    await refresh();
+  } catch (e) { alert(e.message); }
+};
 $("cancel").onclick = () => modal.close();
 $("create").onsubmit = async (e) => {
   e.preventDefault();

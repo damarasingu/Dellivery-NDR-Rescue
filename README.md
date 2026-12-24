@@ -67,7 +67,7 @@ flowchart LR
 
 | Check | Observed result | What it covers |
 | --- | --- | --- |
-| `npm test` | **21 / 21 passed** | Offline tests including a lost write response, address collection across turns and late replies |
+| `npm test` | **24 / 24 passed** | Offline tests including a lost write response, address collection across turns and late replies |
 | `npm run eval` | **300 / 300 matched** | Expected action and applicable slot, address and invalid-PIN checks on the supplied conversations |
 | Messaging estimate | **₹2.20 per recovery action** | 805 outbound messages × ₹0.50 ÷ 183 recovery actions, with other costs unpriced |
 
@@ -126,8 +126,14 @@ The helper detects trial accounts and supplies a custom Twimlets Echo URL with t
 
 Run one always-on Node 24 process behind HTTPS, or build the [Dockerfile](Dockerfile) and mount persistent storage at `/data`. Set `HOST=0.0.0.0`, a stable random `DATA_SECRET`, and separate operations credentials. Enable the evaluation routes for grading and verify both endpoints from outside the deployment.
 
-The demo links above run locally. Customer chat runs in the browser. A production rollout would require a WhatsApp transport, consent and retention controls, stronger operator access management and load testing.
+The [public demo](https://dellivery-ndr-rescue-7gb0.onrender.com/) is hosted on Render Free. It can sleep after inactivity, delaying reminders. The demo inbox is shared, so only use fictional details. Customer chat runs in the browser. A production rollout would require a WhatsApp transport, consent and retention controls, stronger operator access management and load testing.
 
 ## AI usage log
 
 Codex assisted with brief analysis, implementation, interface design, documentation, tests and sandbox verification. At runtime, the local classifier compares short character sequences against known phrases. Optional Ollama inference receives only selected intent words. The application controls validation, confirmation and TMS writes.
+
+### Hosted storage and voice tests
+
+With a dedicated Neon project, set `NEON_DATABASE_URL` and keep `DATA_SECRET` stable. Docker installs the driver. For local use with Neon, run `npm ci` first. The single server restores encrypted records at boot and batches changes to Postgres. It waits for storage before submitting a shipment write and before returning successful chat responses. Run one writer only. An abrupt shutdown may lose background changes awaiting flush. The local SQLite files are separate and are never uploaded.
+
+To allow controlled tests, set `OPS_VOICE_TEST=true`, `VOICE_ENABLED=true`, `VOICE_TEST_AWB=OPS-TEST` and configure the Twilio settings above. An authenticated operator must choose **Test voice reminder** and type `CALL`. A synthetic Wakefit case receives one reminder after about 30 seconds. If unanswered for another 30 seconds it can call only the configured test phone. Reply before handoff to cancel. Tests expire after two minutes and have a five-minute cooldown. Regular shipments cannot trigger this test. Calls may use trial credit or incur charges.
