@@ -19,7 +19,7 @@ import {
 } from "./agent.js";
 import { say } from "./copy.js";
 import { client, hash } from "./tms.js";
-import { report, voice, voiceDemo } from "./extras.js";
+import { report, voice, voiceDemo, approvedRecipient } from "./extras.js";
 import { policy, configure } from "./agent.js";
 const env = process.env,
   db = new DatabaseSync(env.NEON_DATABASE_URL ? ":memory:" : env.DB_PATH || "rescue.sqlite");
@@ -297,7 +297,8 @@ if (!voiceCase && ![...cases.values()].some((c) => c.scope === "demo")) {
 }
 await cloud?.flush();
 const opsVoice = env.OPS_VOICE_TEST === "true" && env.VOICE_ENABLED === "true" &&
-  env.VOICE_TEST_AWB === "OPS-TEST" && !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM && env.VOICE_TEST_TO);
+  env.VOICE_TEST_AWB === "OPS-TEST" && !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM);
+let verificationTimes = [];
 async function poll() {
   try {
     let count = 0;
@@ -344,6 +345,7 @@ const files = {
   "/": "index.html",
   "/app.js": "app.js",
   "/style.css": "style.css",
+  "/wakefit.wav": "wakefit.wav",
 };
 const listener = http
   .createServer(async (req, res) => {
@@ -356,6 +358,22 @@ const listener = http
     }
     try {
       const path = req.url.split("?")[0];
+      if (path === "/wakefit.wav") {
+        const bytes = fs.readFileSync("wakefit.wav");
+        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || "");
+        const start = range ? Number(range[1]) : 0;
+        const end = Math.min(range?.[2] ? Number(range[2]) : bytes.length-1, bytes.length-1);
+        if (start > end) {
+          res.writeHead(416, {"Content-Range":"bytes */"+bytes.length});
+          return res.end();
+        }
+        res.writeHead(range ? 206 : 200, {
+          "Content-Type":"audio/wav", "Accept-Ranges":"bytes", "Content-Length":end-start+1,
+          "Cache-Control":"public, max-age=86400",
+          ...(range ? {"Content-Range": "bytes "+start+"-"+end+"/"+bytes.length} : {})
+        });
+        return res.end(bytes.subarray(start,end+1));
+      }
       if (Object.hasOwn(files, path)) {
         res.setHeader(
           "Content-Type",
@@ -464,13 +482,22 @@ const listener = http
       const b = JSON.parse(raw),
         isEval = path.startsWith("/api/eval/");
       if (path === "/api/voice-test") {
-        if (scope !== "ops" || !opsVoice || b.confirm !== "CALL") return json({},403);
+        if (scope !== "ops" || !opsVoice || b.confirm !== "CALL" || b.consent !== true) return json({},403);
+        if (typeof b.to !== "string" || !/^\+[1-9]\d{7,14}$/.test(b.to))
+          return json({error:"Enter a phone number with its country code."},400);
+        verificationTimes = verificationTimes.filter(t=>Date.now()-t<60000);
+        if (verificationTimes.length >= 5) return json({error:"Please wait a minute before trying again."},429);
+        verificationTimes.push(Date.now());
+        if (!await approvedRecipient(b.to))
+          return json({error:"This number is not approved for this Twilio account. No call scheduled. Try Voice preview."},403);
         if ([...cases.values()].some(c => c.voiceTest && Date.now()-c.start < 300000))
           return json({error:"Wait five minutes between voice tests."},429);
         const c = create({awb:"OPS-TEST", ndr_id:randomUUID(), brand:voiceDemo.brand,
           reason_code:voiceDemo.reason, address:{city:"Bengaluru"},
-          customer:{preferred_language:"en"}}, "", "ops");
+          customer:{preferred_language:"en",phone:b.to}}, "", "ops");
+        if (blocked(c)) return json({error:"This recipient opted out. No call scheduled."},403);
         c.voiceTest = true;
+        c.voiceRecipient = b.to;
         c.voiceDeadline = Date.now()+120000;
         log(c, "Voice test armed. Reply within 60 seconds to cancel.");
         save(c);

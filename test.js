@@ -382,17 +382,23 @@ test("only authenticated operators with explicit confirmation can arm a voice te
     PATH:process.env.PATH, SystemRoot:process.env.SystemRoot,
     DATA_SECRET: randomUUID(), DB_PATH:":memory:", HOST:"127.0.0.1", PORT:"0",
     OPS_TOKEN:token, VOICE_ENABLED:"true", OPS_VOICE_TEST:"true",VOICE_TEST_AWB:"OPS-TEST",
-    TWILIO_ACCOUNT_SID:"invalid",TWILIO_AUTH_TOKEN:"fake",TWILIO_FROM:"fake",VOICE_TEST_TO:"fake"
+    TWILIO_ACCOUNT_SID:"invalid",TWILIO_AUTH_TOKEN:"fake",TWILIO_FROM:"fake",VOICE_TEST_TO:"+12025550123"
   }});
   try {
     const [line] = await once(child.stdout, "data");
     const url = "http://127.0.0.1:" + String(line).trim().split(" ").at(-1);
-    const arm = (key,confirm) => fetch(url+"/api/voice-test",{
+    const clip = await fetch(url+"/wakefit.wav",{headers:{Range:"bytes=0-3"}});
+    assert.equal(clip.status,206);
+    assert.equal(await clip.text(),"RIFF");
+    const arm = (key,confirm,to="+12025550123",consent=true) => fetch(url+"/api/voice-test",{
       method:"POST", headers:{"Content-Type":"application/json",Authorization:"Bearer "+key},
-      body:JSON.stringify({confirm})
+      body:JSON.stringify({confirm,to,consent})
     });
     assert.equal((await arm("incorrect","CALL")).status,403);
     assert.equal((await arm(token,"")).status,403);
+    assert.equal((await arm(token,"CALL","")).status,400);
+    assert.equal((await arm(token,"CALL","+12025550123",false)).status,403);
+    assert.equal((await arm(token,"CALL","+12025550124")).status,403);
     const result = await arm(token,"CALL");
     assert.equal(result.status,200);
     const {id} = await result.json();
@@ -400,9 +406,30 @@ test("only authenticated operators with explicit confirmation can arm a voice te
     const demo = await (await fetch(url+"/api/list")).json();
     assert.equal(demo.voiceTest,false);
     assert.ok(!demo.list.some(c => c.id===id));
+    const ops = await (await fetch(url+"/api/list",{headers:{Authorization:"Bearer "+token}})).text();
+    assert.ok(!ops.includes("+12025550123"));
     const cancel = await fetch(url+"/api/chat",{method:"POST",headers:{
       "Content-Type":"application/json",Authorization:"Bearer "+token
     },body:JSON.stringify({id,mode:"customer",text:"hello"})});
     assert.equal(cancel.status,200);
   } finally {child.kill();}
+});
+
+test("Twilio verification must match exactly and the chosen destination never falls back",async()=>{
+  const {approvedRecipient,voice}=await import("./extras.js");
+  const env={TWILIO_ACCOUNT_SID:"AC"+"a".repeat(32),TWILIO_AUTH_TOKEN:"mock",VOICE_TEST_TO:"+12025550123",TWILIO_FROM:"+12025550125",VOICE_TEST_AWB:"OPS-TEST",VOICE_ENABLED:"true"};
+  const to="+12025550124";
+  const lookup=async url=>{
+    assert.equal(url.searchParams.get("PhoneNumber"),to);
+    return {ok:true,json:async()=>({outgoing_caller_ids:[{phone_number:to}]})};
+  };
+  assert.equal(await approvedRecipient(to,env,lookup),true);
+  assert.equal(await approvedRecipient(to,env,async()=>({ok:true,json:async()=>({outgoing_caller_ids:[]})})),false);
+  const c={scope:"ops",awb:"OPS-TEST",voiceTest:true,status:"human",intent:"no_reply"};
+  assert.equal(await voice(c,env,async()=>assert.fail()),"Voice configuration incomplete");
+  c.voiceRecipient=to;
+  assert.equal(await voice(c,env,async(_,opts)=>{
+    assert.equal(opts.body.get("To"),to);
+    return {ok:true,json:async()=>({})};
+  }),"Voice request accepted");
 });

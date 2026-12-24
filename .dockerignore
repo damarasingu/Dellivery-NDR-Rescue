@@ -3,5 +3,6 @@
 !*.json
 !index.html
 !style.css
+!wakefit.wav
 .private*
 .env*

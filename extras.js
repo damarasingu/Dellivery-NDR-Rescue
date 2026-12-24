@@ -127,6 +127,22 @@ export function reminderXML(c) {
 export function trialReminderUrl(c) {
   return "https://twimlets.com/echo?Twiml="+encodeURIComponent(reminderXML(c));
 }
+export async function approvedRecipient(to, env = process.env, send = fetch) {
+  if (typeof to !== "string" || !/^\+[1-9]\d{7,14}$/.test(to)) return false;
+  // Trial recipients can be distinct from Twilio's verified caller IDs.
+  const approved = [env.VOICE_TEST_TO, ...(env.VOICE_VERIFIED_TO || "").split(",")];
+  if (approved.some(n => n?.trim() === to)) return true;
+  const sid = env.TWILIO_ACCOUNT_SID;
+  if (!/^AC[a-f0-9]{32}$/i.test(sid) || !env.TWILIO_AUTH_TOKEN) return false;
+  const url = new URL("https://api.twilio.com/2010-04-01/Accounts/"+sid+"/OutgoingCallerIds.json");
+  url.searchParams.set("PhoneNumber", to);
+  const r = await send(url, {
+    headers: { Authorization: "Basic " + Buffer.from(sid+":"+env.TWILIO_AUTH_TOKEN).toString("base64") },
+    redirect: "error", signal: AbortSignal.timeout(8000)
+  });
+  if (!r.ok) throw Error("Verification unavailable");
+  return (await r.json()).outgoing_caller_ids.some(entry => entry.phone_number === to);
+}
 export async function voice(c, env = process.env, send = fetch) {
   if (
     c.voiceAttempted ||
@@ -148,8 +164,8 @@ export async function voice(c, env = process.env, send = fetch) {
       TWILIO_ACCOUNT_SID: sid,
       TWILIO_AUTH_TOKEN: token,
       TWILIO_FROM: from,
-      VOICE_TEST_TO: to,
     } = env;
+    const to = c.voiceTest ? c.voiceRecipient : env.VOICE_TEST_TO;
     if (
       !/^AC[a-f0-9]{32}$/i.test(sid) ||
       !token ||

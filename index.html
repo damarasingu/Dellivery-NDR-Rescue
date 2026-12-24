@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Dellivery · Rescue desk</title>
-    <link rel="stylesheet" href="/style.css?v=4" />
+    <link rel="stylesheet" href="/style.css?v=5" />
   </head>
   <body>
     <header>
@@ -30,6 +30,7 @@
           </div>
           <div class="tools">
             <button id="costButton">Costs</button>
+            <button id="previewVoice">Voice preview</button>
             <button id="brands" hidden>Brands</button>
             <button id="voiceTest" hidden>Test voice reminder</button>
             <button class="primary" id="new" hidden>New case</button>
@@ -200,6 +201,38 @@
         </div>
       </form>
     </dialog>
-    <script type="module" src="/app.js?v=7"></script>
+    <dialog id="previewDialog" aria-labelledby="previewTitle">
+      <form method="dialog">
+        <small>WAKEFIT · ENGLISH · 16 SECONDS</small>
+        <h2 id="previewTitle">Missed delivery reminder</h2>
+        <p>When a customer misses a delivery and leaves the chat reminder unanswered, an operator can test a follow-up call.</p>
+        <audio id="sample" controls preload="none" src="/wakefit.wav" aria-label="Wakefit voice reminder"></audio>
+        <details><summary>Read transcript</summary>
+          <p>Hello, this is a test reminder from Dellivery. We couldn't deliver your Wakefit order today. Please reply in your delivery chat with a day and time that work for you. Thank you.</p>
+        </details>
+        <small>Recorded sample. Playback places no call. Live Twilio calls use a different voice and require an approved number.</small>
+        <button>Close</button>
+      </form>
+    </dialog>
+    <dialog id="callDialog" aria-labelledby="callTitle">
+      <form id="callForm">
+        <small>OPS ONLY · WAKEFIT · ENGLISH</small>
+        <h2 id="callTitle">Test voice reminder</h2>
+        <p>Use your own Twilio-approved phone. A chat reminder appears after 30 seconds. Reply before 60 seconds to cancel the call.</p>
+        <div class="phoneInput">
+          <select id="dialCode" aria-label="Country code">
+            <option value="+91">India +91</option><option value="+1">US / CA +1</option>
+            <option value="+44">UK +44</option><option value="+65">SG +65</option>
+            <option value="+61">AU +61</option><option value="">Other (+…)</option>
+          </select>
+          <input type="tel" id="destination" required maxlength="24" autocomplete="off" aria-label="Verified phone number" placeholder="Phone number" />
+        </div>
+        <label><input id="callConsent" type="checkbox" required /> I own this number and agree to one automated test call. Trial credits or charges may apply.</label>
+        <input id="callConfirm" aria-label="Type CALL to confirm" required pattern="CALL" placeholder="Type CALL to confirm" autocomplete="off" />
+        <small role="alert" id="callError"></small>
+        <div class="row"><button type="button" id="cancelCall">Cancel</button><button class="primary" id="armCall">Schedule test</button></div>
+      </form>
+    </dialog>
+    <script type="module" src="/app.js?v=8"></script>
   </body>
 </html>

@@ -304,13 +304,35 @@ $("send").onsubmit = (e) => {
 for (const id of ["search", "filter", "reason"]) $(id).oninput = render;
 const modal = document.querySelector("dialog");
 $("new").onclick = () => modal.showModal();
-$("voiceTest").onclick = async () => {
-  if (prompt("One potentially billable Twilio call to the configured verified phone after 60 seconds without a reply. Type CALL to arm this test.") !== "CALL") return;
+$("previewVoice").onclick = () => $("previewDialog").showModal();
+$("previewDialog").onclose = () => {
+  $("sample").pause();
+  $("sample").currentTime = 0;
+};
+$("voiceTest").onclick = () => {
+  $("callError").textContent = "";
+  $("callDialog").showModal();
+};
+$("callDialog").onclose = () => $("callForm").reset();
+$("cancelCall").onclick = () => $("callDialog").close();
+$("callDialog").oncancel = e => { if ($("armCall").disabled) e.preventDefault(); };
+$("callForm").onsubmit = async e => {
+  e.preventDefault();
+  const number = $("destination").value.replace(/[\s()-]/g,"");
+  const to = $("dialCode").value + number;
+  if (!/^\+[1-9]\d{7,14}$/.test(to)) {
+    $("callError").textContent = "Enter the local number or choose Other and include + and country code.";
+    return;
+  }
+  $("armCall").disabled = $("cancelCall").disabled = true;
+  $("callError").textContent = "Checking recipient…";
   try {
-    selected = (await api("voice-test", {confirm:"CALL"})).id;
+    selected = (await api("voice-test", {to, confirm:$("callConfirm").value, consent:$("callConsent").checked})).id;
+    $("callDialog").close();
     for (const id of ["search", "filter", "reason"]) $(id).value = "";
     await refresh();
-  } catch (e) { alert(e.message); }
+  } catch (e) { $("callError").textContent = e.message; }
+  finally { $("armCall").disabled = $("cancelCall").disabled = false; }
 };
 $("cancel").onclick = () => modal.close();
 $("create").onsubmit = async (e) => {

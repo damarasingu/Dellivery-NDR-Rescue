@@ -370,6 +370,12 @@ dialog {
 dialog::backdrop {
   background: rgb(15 34 31 / 65%);
 }
+#sample { width: 100%; }
+#previewDialog p, #callDialog p { margin: 0; line-height: 1.5; }
+#previewDialog summary { cursor: pointer; }
+.phoneInput { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; }
+#callConsent { width: auto; min-height: 0; }
+#callError { color: var(--rust); }
 dialog form {
   display: grid;
   gap: 16px;

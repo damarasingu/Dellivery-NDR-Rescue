@@ -24,6 +24,8 @@ Open [the local dashboard](http://127.0.0.1:3920). Choose **New case → Address
 
 This browser demo uses fictional shipments, simulated writes and basic PIN validation. Use fictional details only. The [sandbox path](#connect-to-the-challenge-sandbox) exercises the hosted TMS, including serviceability checks.
 
+Choose **Voice preview** to hear a 16-second English Wakefit reminder generated with Sound. Anyone can play the sample without a login, phone number or call. The live Twilio voice differs from this recording.
+
 ### What else to try
 
 | Scenario | How to test it |
@@ -67,7 +69,7 @@ flowchart LR
 
 | Check | Observed result | What it covers |
 | --- | --- | --- |
-| `npm test` | **24 / 24 passed** | Offline tests including a lost write response, address collection across turns and late replies |
+| `npm test` | **25 / 25 passed** | Offline tests including a lost write response, address collection across turns and late replies |
 | `npm run eval` | **300 / 300 matched** | Expected action and applicable slot, address and invalid-PIN checks on the supplied conversations |
 | Messaging estimate | **₹2.20 per recovery action** | 805 outbound messages × ₹0.50 ÷ 183 recovery actions, with other costs unpriced |
 
@@ -136,4 +138,4 @@ Codex assisted with brief analysis, implementation, interface design, documentat
 
 With a dedicated Neon project, set `NEON_DATABASE_URL` and keep `DATA_SECRET` stable. Docker installs the driver. For local use with Neon, run `npm ci` first. The single server restores encrypted records at boot and batches changes to Postgres. It waits for storage before submitting a shipment write and before returning successful chat responses. Run one writer only. An abrupt shutdown may lose background changes awaiting flush. The local SQLite files are separate and are never uploaded.
 
-To allow controlled tests, set `OPS_VOICE_TEST=true`, `VOICE_ENABLED=true`, `VOICE_TEST_AWB=OPS-TEST` and configure the Twilio settings above. An authenticated operator must choose **Test voice reminder** and type `CALL`. A synthetic Wakefit case receives one reminder after about 30 seconds. If unanswered for another 30 seconds it can call only the configured test phone. Reply before handoff to cancel. Tests expire after two minutes and have a five-minute cooldown. Regular shipments cannot trigger this test. Calls may use trial credit or incur charges.
+To allow controlled tests, set `OPS_VOICE_TEST=true`, `VOICE_ENABLED=true`, `VOICE_TEST_AWB=OPS-TEST` and configure the Twilio settings above. An authenticated operator must choose **Test voice reminder** and enter their own verified number, consent and type `CALL`. A synthetic Wakefit case receives one reminder after about 30 seconds. If unanswered for another 30 seconds it can call only the exact number entered. The server checks the configured verified test phone, optional comma-separated `VOICE_VERIFIED_TO` entries and Twilio verified caller IDs. Only configure numbers previously verified with Twilio. Trial restrictions still apply. An unapproved destination never redirects to another number. Reply before handoff to cancel. Tests expire after two minutes and have a five-minute cooldown. Regular shipments cannot trigger this test. Calls may use trial credit or incur charges.
