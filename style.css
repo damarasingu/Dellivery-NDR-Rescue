@@ -678,3 +678,29 @@ fieldset label {
     justify-content: start;
   }
 }
+
+.addressBox {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 14px;
+  max-width: 540px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  container-type: inline-size;
+}
+.addressFields {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 10px;
+}
+.addressFields strong, .addressFields label:nth-of-type(3) { grid-column: 1/-1; }
+.addressFields label { display: grid; gap: 4px; font-size: 13px; min-width: 0; }
+.addressFields input { width: 100%; min-width: 0; font-size: 16px; padding: 8px; }
+.addressFields [aria-invalid] { border: 2px solid var(--rust); }
+.addressFields button { padding: 9px 4px; white-space: normal; }
+@container (max-width: 330px) {
+  .addressFields { grid-template-columns: minmax(0,1fr); }
+}

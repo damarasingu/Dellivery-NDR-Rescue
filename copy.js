@@ -1,4 +1,5 @@
 const rows = {
+  unserviceable: "The carrier reports no service for PIN {pin}. Your address details are saved. Check the PIN or ask for a human review.|पिन {pin} पर डिलीवरी उपलब्ध नहीं है। पता सहेजा है। पिन जाँचें या किसी कर्मचारी से मदद लें।|PIN {pin} par delivery available nahi hai. Address save hai. PIN check karein ya agent se help lein.|{pin} பின்கோடுக்கு சேவை இல்லை. முகவரி சேமிக்கப்பட்டது. பின்கோடைச் சரிபார்க்கவும் அல்லது உதவி கேட்கவும்.",
   onlyLandmark:
     "Thanks, I have your house number, street and PIN. What’s a nearby landmark, such as a school or shop?|घर नंबर, सड़क और पिन मिल गए हैं। पास का कोई लैंडमार्क बताएं, जैसे स्कूल या दुकान।|House number, street aur PIN mil gaye. Bas paas ka landmark bata dein, jaise school ya shop.|வீட்டு எண், தெரு, பின்கோடு கிடைத்தன. அருகிலுள்ள பள்ளி அல்லது கடை போன்ற அடையாளத்தை மட்டும் சொல்லுங்கள்.",
   remaining:

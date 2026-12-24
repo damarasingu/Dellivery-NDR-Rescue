@@ -433,3 +433,28 @@ test("Twilio verification must match exactly and the chosen destination never fa
     return {ok:true,json:async()=>({})};
   }),"Voice request accepted");
 });
+
+test("behind is a landmark and unserviceable PIN does not clear the address", async () => {
+  const c = {...context(),reason:"ADDRESS_ISSUE"};
+  const result = await turn(c,"204, street -East Road, behind Central Mall, 530041, Visakhapatnam",async()=>false);
+  assert.equal(result.intent,"pin");
+  assert.match(result.text,/530041/);
+  assert.equal(c.addr.landmark,"behind Central Mall");
+  assert.equal(c.addr.city,"Visakhapatnam");
+  assert.ok(!c.pending);
+  await turn(c,"560038",async()=>true);
+  assert.equal(c.pending.body.landmark,"behind Central Mall");
+  assert.equal(c.pending.body.pincode,"560038");
+});
+
+test("address boxes bypass intent keywords and require separate confirmation",async()=>{
+  const c={...context(),reason:"ADDRESS_ISSUE"};
+  const fields={house:"A-204",street:"Morning Road",landmark:"Behind Agent Office",city:"Pune",pincode:"411001"};
+  const r=await turn(c,"",async()=>true,now,fields);
+  assert.equal(r.intent,"confirm");
+  assert.ok(!r.write);
+  const edited={...fields,house:"A-205"};
+  await turn(c,"",async()=>true,now,edited);
+  const final=await turn(c,"yes",async()=>true,now);
+  assert.deepEqual(final.write.body,{line1:"A-205, Morning Road",landmark:fields.landmark,city:"Pune",pincode:"411001"});
+});

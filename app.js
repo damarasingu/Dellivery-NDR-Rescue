@@ -202,6 +202,7 @@ function render() {
     note.textContent = c.hint;
     $("thread").append(note);
   }
+  if (c.address) renderAddress(c);
   $("thread").scrollTop = $("thread").scrollHeight;
   if (chat) return;
   const human = c.status === "human" && !c.queued;
@@ -270,11 +271,72 @@ async function refresh() {
     if (sessionStorage.ops) $("access").textContent = "Log out";
   }
 }
-async function send(mode) {
+function renderAddress(c) {
+  const a = c.address;
+  const labels = ({
+    hi:["डिलीवरी का पता","मकान / फ्लैट नंबर","सड़क / इलाका","लैंडमार्क","शहर","पिन कोड","पता जाँचें","पुष्टि करें","पता बदलें","मदद लें"],
+    ta:["விநியோக முகவரி","வீட்டு எண்","தெரு / பகுதி","அடையாளம்","நகரம்","பின்கோடு","முகவரியைச் சரிபார்","உறுதி செய்","திருத்து","உதவி கேள்"],
+    hinglish:["Delivery address","House / flat no.","Street / area","Paas ka landmark","City","PIN code","Address check karein","Haan, confirm","Edit karein","Agent se baat karein"]
+  })[c.lang] || ["Delivery address","House / flat no.","Street or locality","Landmark","City","PIN code","Review address","Confirm address","Edit address","Ask an operator"];
+  const box = document.createElement("div");
+  box.className = "addressBox";
+  const form = document.createElement("form");
+  form.className = "addressFields";
+  form.innerHTML = '<strong>'+labels[0]+'</strong>';
+  for (const [i,name] of ["house","street","landmark","city","pincode"].entries()) {
+    const label = document.createElement("label");
+    label.textContent = labels[i+1];
+    const input = document.createElement("input");
+    input.name = name;
+    input.required = true;
+    input.maxLength = 120;
+    input.value = a[name];
+    if (name === "house") input.pattern = ".*[0-9].*";
+    if (name === "landmark") input.placeholder = c.lang==="en" ? "e.g. Behind Westside" : "";
+    if (name === "pincode") {
+      input.inputMode = "numeric";
+      input.maxLength = 6;
+      input.pattern = "[1-9][0-9]{5}";
+      if (a.rejected) {
+        const warning = document.createElement("small");
+        warning.textContent = ({hi:"सेवा उपलब्ध नहीं",ta:"சேவை இல்லை",hinglish:"Delivery unavailable"})[c.lang] || "Outside delivery area";
+        label.append(warning);
+        input.setAttribute("aria-invalid","true");
+        input.oninput = () => {input.removeAttribute("aria-invalid");warning.remove();};
+      }
+    }
+    label.append(input);
+    form.append(label);
+  }
+  function action(parent,text,fn,primary=false) {
+    const el = document.createElement("button");
+    el.type = fn ? "button" : "submit";
+    el.textContent = text;
+    if (primary) el.className = "primary";
+    if (fn) el.onclick = fn;
+    parent.append(el);
+  }
+  action(form,labels[6],null,true);
+  action(form,labels[9],()=>send("customer","human"));
+  form.onsubmit = e => {
+    e.preventDefault();
+    send("customer","",Object.fromEntries(new FormData(form)));
+  };
+  if (a.confirming) {
+    action(box,labels[7],()=>send("customer",({hi:"हाँ",ta:"ஆம்",hinglish:"haan"})[c.lang] || "Yes"),true);
+    action(box,labels[8],()=>{
+      box.replaceChildren(form);
+      $("thread").scrollTop = $("thread").scrollHeight;
+      form.elements.house.focus();
+    });
+  } else box.append(form);
+  $("thread").append(box);
+}
+async function send(mode,text=$("text").value,address) {
   if (busy) return;
   busy = true;
   try {
-    await api("chat", { id: selected, mode, text: $("text").value });
+    await api("chat", { id: selected, mode, text, address });
     $("text").value = "";
     $("notice").textContent = "";
     await refresh();

@@ -189,7 +189,18 @@ async function commit(c) {
   delete c.pending;
   save(c);
 }
-async function message(c, t, mode, replay = false) {
+function addressView(c) {
+  if (!(["active","waiting"].includes(c.status) || awaitingLateReply(c)) ||
+      (c.pending && c.pending.action !== "address_update") ||
+      (!c.addr && c.reason !== "ADDRESS_ISSUE")) return null;
+  const a = c.addr || {};
+  const line = (a.line1 || "").replace(/,\s*behind\s+[^,]+(?:,.*)?$/i,"");
+  const parts = line.match(/^((?:(?:flat|house|plot|door|unit|apt)\s*)?[A-Za-z]?\d[\w/-]*)(?:[,\s]+(.*))?$/i);
+  return {house:parts?.[1] || "", street:parts ? parts[2] || "" : line,
+    landmark:a.landmark || a.line1?.match(/,\s*(behind\s+[^,]+)/i)?.[1] || "",city:a.city || c.city || "",pincode:a.pincode || "",
+    confirming:!!c.pending, rejected:!!a.pincode && a.pincode===c.rejectedPin};
+}
+async function message(c, t, mode, replay = false, fields) {
   const start = c.history.length;
   if (mode === "sync" && c.scope === "ops") {
     const shipment = await client(c.key).request(
@@ -246,11 +257,10 @@ async function message(c, t, mode, replay = false) {
       c.status = "active";
       let result;
       try {
-        result = await turn(c, t, async (pin) =>
-          c.key
-            ? (await client(c.key).request("/pincodes/" + pin)).serviceable
-            : !/^(\d)\1{5}$/.test(pin),
-        );
+        const serviceable = async pin => c.key
+          ? (await client(c.key).request("/pincodes/" + pin)).serviceable
+          : !/^(\d)\1{5}$/.test(pin);
+        result = await turn(c, t, serviceable, Date.now(), fields);
       } catch {
         result = { intent: "ops", text: say(c, "ops") };
       }
@@ -399,6 +409,8 @@ const listener = http
               brand: c.brand,
               status: c.status,
               history: c.history.filter((x) => x.role !== "event"),
+              address: addressView(c),
+              lang: c.lang,
               queued: awaitingLateReply(c),
               hint: c.status === "active" && !c.pending ? addressPrompt(c) : "",
             },
@@ -432,6 +444,7 @@ const listener = http
             } = item;
             return {
               queued: awaitingLateReply(item),
+              address: addressView(item),
               hint:
                 status === "active" && !item.pending ? addressPrompt(item) : "",
               id,
@@ -576,13 +589,28 @@ const listener = http
       )
         return json({}, 404);
       const mode = match ? "customer" : b.mode;
+      let fields;
+      if (path === "/api/chat" && mode === "customer" && b.address) {
+        fields = {};
+        for (const name of ["house","street","landmark","city","pincode"]) {
+          const value = b.address[name];
+          if (typeof value !== "string" || !value.trim() || value.length > 120 || /[\r\n]/.test(value))
+            return json({error:"Check the "+name+" field."},400);
+          fields[name] = value.trim();
+        }
+        if (!/\d/.test(fields.house) || !/[\p{L}]{1}/u.test(fields.street) ||
+            !/^[1-9]\d{5}$/.test(fields.pincode))
+          return json({error:"Check the house number, street and six-digit PIN."},400);
+        b.text = [fields.house,fields.street,fields.landmark,fields.city,fields.pincode].join(", ");
+      }
       if (
         ["reply", "customer"].includes(mode) &&
         (!b.text?.trim() || b.text.length > 1500)
       )
         return json({}, 400);
       return json(await serial(c.id, async () => {
-        const result = await message(c, b.text, mode);
+        if (fields && !addressView(c)) throw Error("case changed");
+        const result = await message(c, b.text, mode, false, fields);
         await cloud?.flush();
         return result;
       }));

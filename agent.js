@@ -94,6 +94,11 @@ function address(t, a) {
     return a;
   const pin = t.match(/\b\d{5,6}\b/)?.[0];
   if (pin) a.pincode = pin;
+  const tail = t.split(/\b\d{6}\b/)[1]?.replace(/^[,\s]+/,"").trim();
+  if (tail && /^[\p{L}\p{M} .-]{2,60}$/u.test(tail) && !/near|behind|landmark|opposite/i.test(tail)) {
+    a.city = tail;
+    t = t.slice(0,t.lastIndexOf(tail));
+  }
   let s = t
     .replace(/^.*(?:[।.]\s+|address[: ]+|it is |पता:|முகவரி:)/i, "")
     .replace(
@@ -107,7 +112,8 @@ function address(t, a) {
   const mark =
     s.match(
       /(?:^|[ ,]+)(?:near(?:by)?|land\s*mark|opposite|opp\.?|beside|next to|लैंडमार्क|அடையாளம்)(?:\s+is)?[: =-]+(.+)$/i,
-    ) || s.match(/(?:^|,\s*)([^,]+?)\s+(?:ke paas|के पास|அருகில்)$/i);
+    ) || s.match(/(?:^|[ ,]+)(behind\s+[^,]+)/i)
+      || s.match(/(?:^|,\s*)([^,]+?)\s+(?:ke paas|के पास|அருகில்)$/i);
   if (mark) {
     a.landmark = mark[1].trim();
     s = s.slice(0, mark.index);
@@ -161,8 +167,8 @@ export function awaitingLateReply(c) {
     !c.history.some((h) => h.role === "operator")
   );
 }
-export async function turn(c, raw, service, now = Date.now()) {
-  let t = raw.trim().toLowerCase();
+export async function turn(c, raw, service, now = Date.now(), fields) {
+  let t = fields ? "" : raw.trim().toLowerCase();
   const lang = /[஀-௿]/.test(t)
     ? "ta"
     : /[ऀ-ॿ]/.test(t)
@@ -236,6 +242,21 @@ export async function turn(c, raw, service, now = Date.now()) {
     if (!p.actions.includes(action)) return answer("ops");
     c.pending = { action, path, body, summary };
     return answer("confirm", summary + "\n" + msg("confirm"));
+  }
+  async function checkAddress(a) {
+    delete c.pending;
+    delete c.rejectedPin;
+    const prompt = addressPrompt(c);
+    if (prompt) return answer(!a.line1 || !hasStreet(a.line1) || !a.landmark ? "where" : "pin",prompt);
+    if (!(await service(a.pincode))) {
+      c.rejectedPin = a.pincode;
+      return answer("pin", msg("unserviceable").replace("{pin}",a.pincode));
+    }
+    return propose("address_update","address",{...a},[a.line1,a.landmark,a.city,a.pincode].join(", "));
+  }
+  if (fields) {
+    c.addr = {line1: fields.house + ", " + fields.street, landmark:fields.landmark, city:fields.city, pincode:fields.pincode};
+    return checkAddress(c.addr);
   }
   if (/don.?t (cancel|return)|do not (cancel|return)|not prepaid/.test(t)) {
     delete c.pending;
@@ -342,20 +363,7 @@ export async function turn(c, raw, service, now = Date.now()) {
   ) {
     delete c.pending;
     const a = address(raw, (c.addr ??= { city: c.city }));
-    const prompt = addressPrompt(c);
-    if (prompt)
-      return answer(
-        !a.line1 || !hasStreet(a.line1) || !a.landmark ? "where" : "pin",
-        prompt,
-      );
-    if (!/^[1-9]\d{5}$/.test(a.pincode) || !(await service(a.pincode)))
-      return answer("pin");
-    return propose(
-      "address_update",
-      "address",
-      { ...a },
-      [a.line1, a.landmark, a.city, a.pincode].join(", "),
-    );
+    return checkAddress(a);
   }
   if (
     guess === "redirect" &&

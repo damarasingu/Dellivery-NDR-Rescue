@@ -14,7 +14,7 @@ With **Node.js 24** installed, run this from the repository root. The app uses b
 npm start
 ~~~
 
-Open [the local dashboard](http://127.0.0.1:3920). Choose **New case → Address issue → English → Start chat**. You play the customer. The agent replies automatically. Use **Open customer chat** to see the conversation separately while keeping the operations dashboard open.
+Open [the local dashboard](http://127.0.0.1:3920). Choose **New case → Address issue → English → Start chat**. You play the customer. Fill in the address boxes, choose **Review address**, then edit or confirm. To test free-text chat instead, use the messages below. The agent replies automatically. Use **Open customer chat** to see the conversation separately while keeping the operations dashboard open.
 
 | Send one message at a time | What to look for |
 | --- | --- |
@@ -69,7 +69,7 @@ flowchart LR
 
 | Check | Observed result | What it covers |
 | --- | --- | --- |
-| `npm test` | **25 / 25 passed** | Offline tests including a lost write response, address collection across turns and late replies |
+| `npm test` | **27 / 27 passed** | Offline tests including a lost write response, address collection across turns and late replies |
 | `npm run eval` | **300 / 300 matched** | Expected action and applicable slot, address and invalid-PIN checks on the supplied conversations |
 | Messaging estimate | **₹2.20 per recovery action** | 805 outbound messages × ₹0.50 ÷ 183 recovery actions, with other costs unpriced |
 
