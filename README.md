@@ -2,6 +2,9 @@
 
 [**Open the live demo**](https://dellivery-ndr-rescue-7gb0.onrender.com/) · [Architecture](ARCHITECTURE.md) · [Discovery](docs/discovery.md) · [Walkthrough](docs/walkthrough.md) · [Evaluation API](#automated-evaluation-api)
 
+> [!NOTE]
+> The demo runs on Render’s free plan. After a period of inactivity, it may take **about one minute** to wake up. Keep the tab open while the dashboard loads.
+
 A driver can’t find a building. The customer sends “behind City Park” in chat. Dellivery NDR Rescue combines that landmark with the address already provided, checks the PIN and asks for confirmation before updating the transport management system (TMS).
 
 Customers can also reschedule, request a prepaid link or decline the order in **English, Hinglish, Hindi or Tamil**. Operators can follow each shipment’s timeline and take over the conversation.
@@ -10,7 +13,7 @@ The challenge brief estimates that **18% of cash-on-delivery orders fail on the 
 
 ## Try the demo
 
-**No login required.** The [public dashboard](https://dellivery-ndr-rescue-7gb0.onrender.com/) opens a shared simulation. Use fictional details because other visitors can see the inbox. Render Free may take a minute to wake after inactivity.
+**No login required.** The [public dashboard](https://dellivery-ndr-rescue-7gb0.onrender.com/) opens a shared simulation. Use fictional details because other visitors can see the inbox.
 
 ### Rescue a delivery in two minutes
 
